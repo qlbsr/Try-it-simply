@@ -49,6 +49,8 @@
 | 23 | 09-01 | 数值库全部回退 `Numerics.NET` → `MathNet.Numerics` | 所有 `.cs` | `Numerics.NET` 的 `Matrix<T>`/`Vector<T>` 抛 `LicenseException: Invalid trial key`；回退 44+19+8+13+7+1 处 API（`Matrix.Zeros`→`Build.Dense`、`GetInverse`→`Inverse`、`GetSingularValueDecomposition`→`Svd`、`GetSlice`→`SubVector`、`Vector.Length`→`Count`）；`Complex<T>.I` 无 `ImaginaryOne` 须改回 `Complex.ImaginaryOne`；`sjysjy.cs` 新增自有 `Elliptic` 类替代 `Special.EllipticE` | 全部 `.cs`（改进 13） |
 | 24 | 09-01 | 整理目录、清理 `.git`；把 `.git` 上移到工程根；代码收窄为纯 py/cs | 仓库现状 | ①删除嵌套仓库 `.git\.git`（2.52MB，含第三层）；②仓库根从 `Assets/Scripts` 上移到工程根 → `Assets/Plugins`、`Assets/Resources/points.json`、`ProjectSettings/` 首次可被跟踪（此前 clone 无法编译）；③新增工程根 `.gitignore`（挡住 `Library/` 1.62GB、`.vs/` 13.6MB 等）；④新增工程根 `README.md` | 仓库结构（改进 14） |
 | 25 | 09-01 | 把 `dn`/`sx` 改成可学习/可微模块，让 `rp` 有效 | `legacy/sjy.cs` 的 `dn`/`sx`、`Resources/points.json` | 见 §8.2：`soft_max` 可微上界、`soft_quantile` 隐式微分、`SoftSectors` von Mises 软分配、`Axis` so(3) 参数化；实测 C# `sx` 给 `rp=51.154373` 而 PCA 轴硬 max 仅 1.463559 → **35 倍虚高** | `python/nn_dn_sx.py`（改进 15，见 §8.2） |
+| 26 | 09-25 | 实现 `sjy122` 的**输入处理**：3D 直接当记忆（`nth4`→复数→`ComputeProbabilitiesFromTaus`→`ExtractExact` 角度→ABCDE/残差/李群），≥4D 拆成 3D 分量 + 复数对 + 多维度角度，并产出记忆 JSON | `sjy112.cs` 的 `sjy122` 骨架、`sjyzc.cs`(nth4/th4/MapDoubleConeToLeaf/ExtractExact/AVD/FastLattice/ModularMemory)、`rpV3.cs`、`sjypw.cs`(Fit5/BuildArc)、`sjy1.cs`(JsonVectorParser) | ①新增 `C#/MemoryInput.cs`（输入归一化 → 路由 → 3D 记忆 + 多维拆解 + 格坐标角度 + JSON）；②**修 3 处真 bug**：`sjyzc.ComputeProbabilities` 全仓无定义（Assembly-CSharp 一直编译不过）、`sjy112.cs:38` 全角逗号、`KabschAlign(points,points)` 自对齐产 NaN 四元数；③**修 τ 公式**：模参数应为 `1/n`（原写 `n`），且 `Carlsonfk.K` 对 |k|>1 给错值、AGM 在 |k′|=1 收敛到错分支 → 改用 `KReal`（实数 AGM）；④`dotnet` 独立校验工程 45/45 项通过 | `C#/MemoryInput.cs`（新）、`C#/legacy/sjy112.cs`、`C#/legacy/sjyzc.cs`、`C#/legacy/sjy1.cs`、`_tmp_verify/` |
+| 27 | 09-26 | 把 RoPE 的圆环配对 ↔ 项目里的 `Pairwise` 对应记入优化表；**要求"算出来的角必须真的用上"**；随后逐项核对 `ComplexToAngle` 的 θ 权重、`d2` 逆规则、`mcc` 概率、`c/a` 开关、`onecomplex`、`xl1` 三件套 | `sjyzc.cs`(ComplexAngleSolver/ComplexToAngle/AVD/ModularMemory)、`MemoryInput.cs`、`verify_*.py` | ①**θ 权重正确**（与 mpmath 吻合 1e-41）：`θ2=2q^{1/4}Σq^{n(n+1)}`；②**RoPE 配对实现并证明角传下去了**（逐对 `max\|arg(after/before)−θ_j\|=1.2e-13`，θ∥ 4.652338071→5.102269360）；③**两套概率归一化**（A 对点 Σ=1、B 对格 Σ=1，尺度从设计常数 2a 换成数据估 σ_Δ）；④**d2 隐式规则实现**：`FindRealSolutions`（几何网格+二分+镜像支）/`FindAllSolutions`/`ConeAngleAny`/`FindSolutionsGrid`/`ProbeDomain`，删掉死代码 `jh/fjh/fsy` 的前提条件确认；⑤**修焦点几何** `F± = C + h·v3 ± r·ê2`；⑥**`a` 线性/非线性开关**（`c/a` 判决，接口 `Regime`/`mode:2`）；⑦**色散+四元数梯度可算**（`Xl1Local`/`FitDispersionRobust`，199/199 单位四元数） | `C#/legacy/sjyzc.cs`、`C#/MemoryInput.cs`、`C#/log/优化方向_printout.md`（§2.5b–§2.5j）、`_tmp_verify/`（7 个测试套件） |
 
 ---
 
@@ -82,6 +84,18 @@
 24. "整理目录结构；看 `.git` 这里也整理一下，不知道为什么感觉嵌套了导致上传有问题。"
 25. "先整理目录和 py 文件；生成新的 py 文件，作用就是替换 sx dn 在神经网络的意义。"
 26. "最后整理确认没有废物文件；更新 log 和 md，把 DeepSeek 改进以及函数对应的神经网络部分的信息补充干净；git 只上传代码结构（py 和 c# 逻辑），不要把 Unity 的那些元素算进去。"
+27. "sjy122 里我写了这么一个流程：对于输入的向量，如果是三维的则直接用 `sjyzc.nth4` 转为复数，然后在 `ComputeProbabilitiesFromTaus` 中计算概率，`ExtractExact` 计算角度；如果是三维以上，那么需要把每个维度上的数分别转化为 `Complex`……四维变成八维复数之后，再得到角度为了后续提供数据。对于 point 记忆处理在 sjy112 中很明确，就是计算 ABCDE 以及残差向量等进行输出，以及李群函数在 sjyzc 中有一个提供四元数和 f1 f2 向量、记忆矩阵。先实现理解前边那个对于输入的处理：对于三维可以直接当记忆处理，对于多维则拆解为三维分量以及多维度角度等等进行处理。"（追问确认：①复数虚部"始终为 i"，角度才有意义；②角度用**格坐标角度**，环面角不是给 d2 用的；③"先拆复数再分别求三维对应"指 `th4` 是 `nth4` 的逆）
+28. "RoPE 的做法是：把 d 维向量分成 d/2 个二维子空间；每一对 (x_{2j}, x_{2j+1}) 看成一个复数；用位置 m 对应的角度 θ_j = m·ω_j 去旋转……这和你文件里的 Pairwise 非常像。发现对应记录到优化表，虽然他说的很对，但是问题是我在计算角度那里，我必须要确保我计算的角度真的能用上。"
+29. "把对应记录到优化表中。"
+30. "现在确定一件事，ComplexToAngle 里的逆 d2 权重规则是否准确……这里怎么把复数解转成正常的角度，这很关键，如果没有 d2 结构规则约束，复数是没法转成合理角度的。"
+31. "可以不用中文注释的，直接实现就行，只需代码部分并且测试，理解部分我可以问其他 ai，d2 ≲ 9° 有实数解的可以不取复数解。"
+32. "d2 是权重，权重，d2 有严格的要求……大于 90 应该理论也有解，只是无意义而已。"
+33. "包括 d2 是复数应该也可以算的，然后下结论确定 d2 权重完全没有限制，并且有隐式规则，且隐式规则成立，找神经网络对应，并且更新记录。"
+34. "解决下一个问题，那就是 xl1 这里，`ComputeProbabilities((F1-F2), d2, C)`；除了 C 不变外，轴向就用从拟合里得到的数据唯一的 (F1-F2) 当主轴方向……得到残差……这个位置很关键提供了色散（残差向量梯度）和四元数梯度也就是这个位置 `KabschToNewTau` AVD，因为要计算 t，所以几乎每个数据对应一个四元数……（前一个向量对于下一个向量 = 四元数）所以需要 `List<Vector3> modelDirs, List<Vector3> targetDirs`。"
+35. "修焦点几何（F± = C + h·v3 ± r·ê2）……这个有啥修的就变个 v3 而已，需要注意记忆填充位置，就是计算出来的当前三维记忆里没有 f1-f2 的信息，那么就先把 f1-f2 的轴向量独立出来，先不反复更改三维记忆，先算局部，看看四元数梯度和色散梯度（残差向量梯度）是否能算出来。"
+36. "`vt` 是监督信号，就是原本 v3 对应的概率序列啊 `ComputeProbabilities`。"
+37. "`FitDispersion` 找对于看看优化表中记录了没有，4 个方向你可以直接从三维记忆里任取嘛反正是求对应关系，既然理解，那么先找对应神经网络的组件：d2 不用说规则权重，然后是 a，a 这个是决定这一层网络是非线性还是线性的，就是究竟是椭球概率还是双曲概率，把这接口留着，以后让系统自己决定线性还是非线性。"
+38. "不用最后整合一下，给结论确定可否实现一个简易的神经网络，整合一下，我接下来要上传 git，把改进记录，deepseek 提供的记录。"
 
 ---
 
@@ -124,10 +138,29 @@
 | 23 | 13（数值库回退） | `mathnet_check` 编译（0 error / 3 warning）+ `mathnet_run` 端到端 |
 | 24 | 14（仓库结构） | `git fsck`、`git check-ignore`、`git ls-files` |
 | 25 | 15（dn/sx 网络化） | `python/nn_dn_sx.py` 三模式 `report` + `scan_axis_floor` |
+| 26 | —（记录整理） | 本文件 §1–§5 自身的一致性核查 |
+| 27 | 16（输入处理层 `MemoryInput`） | `_tmp_verify/`（dotnet 独立工程，45/45 项自检；真实数据 `Resources/pyjson.json` 200 点） |
 
 ---
 
-## 5. 本轮（09-01）补充记录的定位说明
+## 5. 本轮（09-25）补充记录的定位说明
+
+轮次 27 的技术内容分三处：
+
+| 位置 | 内容 |
+|---|---|
+| `C#/MemoryInput.cs` 头部注释 | **约定 1/2/3**：虚部恒为 i；角度用格坐标角度（非环面角）；`th4` 是 `nth4` 的逆 |
+| `MemoryInput.TauFromN` / `KReal` 注释 | τ 的两处错（模参数应为 `1/n`；`Carlsonfk.K` 对 \|k\|>1 错值、复 AGM 在 \|k′\|=1 走错分支）与自检值 |
+| `_tmp_verify/VerifyRunner.cs` | 45 项自检：3D 记忆一致性、`th4∘nth4` 往返、4D/5D/7D 拆解、JSON 往返、τ 标准值 |
+
+> 运行方式：`cd _tmp_verify && dotnet build && dotnet run -- ..\Assets\Resources\pyjson.json`
+>
+> （`_tmp_verify/` 在工程根、不在 `Assets/` 下，Unity 不会编译它；`sjy1.cs` 里的
+> `#if DSH_VERIFY_HARNESS` 分支只在 `-define:DSH_VERIFY_HARNESS` 时生效，不影响 Unity 构建。）
+
+---
+
+## 6. 前序轮次（09-01）补充记录的定位说明
 
 轮次 19–25 的详细技术内容不在本文件展开，而是分节写入
 `nsjy_pipeline_analysis.md`：

@@ -1,740 +1,210 @@
 using MathNet.Numerics.LinearAlgebra;
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
 using UnityEngine;
-using Complex = System.Numerics.Complex;
+using Vector2 = UnityEngine.Vector2;
 using Vector3 = UnityEngine.Vector3;
-public class ThreeAnglesAnalyzer : MonoBehaviour
+using Vector4 = UnityEngine.Vector4;
+public class sjy122 : MonoBehaviour
 {
     void Start()
     {
-        // ============ 1. 加载原始点，算 (r30, r45) ============
-        var relist = JsonVectorParser.jsonpy("points2");
-        List<Vector3> points = relist.Vector3List;
-        float rp = nsjy.ComputeRp(points);
-        var yzqx1 = nsjy.yzqx(points, out var r45, out var r30,
-                               out var r74, rp);
+        // ================= 1. 读输入 =================
+        //  JsonVectorParser 支持 2/3/4/5/6 维：数组形式一律进 Vector3List，
+        //  对象形式按 {x,y,z[,w[,h[,i]]]} 判维度。
+        VectorList vectorList = JsonVectorParser.jsonpy("pyjson");
+        List<Vector3> points = vectorList.Vector3List;
 
-        var (t30, t45) = nsjy.ComputeTaus();
-        Debug.Log($"t30 = {t30}, t45 = {t45}");
-        Debug.Log($"点数 = {r30.Length}");
+        float d2Deg = 44.7135272767f;   // 半顶角（度）
 
-        // ============ 2. 提取三个角 ============
-        int N = r30.Length;
-        double[] thPar = new double[N];
-        double[] th30 = new double[N];
-        double[] th45 = new double[N];
-
-        for (int i = 0; i < N; i++)
+        // ================= 2. 旧骨架（对照，保持原样） =================
+        var calc = new rpV3(points);
+        var r = calc.Solve(
+            phi0Deg: 0f,             // 起点，任意，迭代会自动收敛
+            d2Deg: d2Deg,
+            iterateV3: true            // ← 关键：让 φ 迭代
+        );
+        if (r.ok)
         {
-            var (p, a, b) = ThreeAngles.Extract(r30[i], r45[i], t30, t45);
-            thPar[i] = p;
-            th30[i] = a;
-            th45[i] = b;
+            Debug.Log($"v3  = {r.v3}");
+            Debug.Log($"C   = {r.C}");
+            Debug.Log($"rp  = {r.rp}");
+            Debug.Log($"phi = {r.phiDeg}°  支撑点 = [{string.Join(",", r.supportIdx)}]");
         }
-        for (int i = 0; i < Math.Min(10, N); i++)
-            Debug.Log($"P{i}: θ∥={thPar[i]:F4}, θ30={th30[i]:F4}, θ45={th45[i]:F4}");
+        else
+        {
+            Debug.LogError("求解失败: " + r.note);
+        }
+        float[] gl = ComputeProbabilities(points, d2Deg, r.v3, r.C, r.rp);
+        Vector2[] uvs = sjyzc.MapDoubleConeToLeaf(points, d2Deg, r.rp, r.v3);
+        Complex n1 = 2;
+        Complex n2 = Math.Sqrt(2);
+        var (t1, t2) = ComputeTaus(n1, n2);
+        Complex a1 = sjyzc.nth4(Vector3.zero, d2Deg, r.rp);
+        List<Complex> d2 = new List<Complex>();
+        d2.Add(a1);
+        double[][] a2s = AVD.ComputeProbabilitiesFromTaus(d2, t1, t2, 2);
 
+        // ================= 3. 输入路由（本次新增） =================
+        //  3D  → 点集直接当记忆；  ≥4D → 拆成 3D 分量 + 复数对 + 角度
+        MemoryRecordSet mem = MemoryInput.Process(vectorList, "pyjson", d2Deg, 0f, true);
+        Debug.Log(MemoryInput.Summarize(mem));
 
+        // 3D 分支：一份完整的「记忆」——ABCDE / 残差 / 四元数 / f1f2 / 记忆矩阵 / 格坐标角度
+        if (mem.memory != null && mem.memory.ok)
+        {
+            MemoryRecord m = mem.memory;
+            Debug.Log(MemoryInput.DescribeMemory(m));
+            Debug.Log($"ABCDE = {m.A:F6} {m.B:F6} {m.Cc:F6} {m.Dd:F6} {m.E:F6}  (残差 {m.fitResidualRms:E3}, CondEst {m.fitCondEst:E3})");
+            Debug.Log($"f1 = {m.f1}   f2 = {m.f2}   残差向量 = {m.residual}");
+            Debug.Log($"四元数 = ({m.quat.x:F6},{m.quat.y:F6},{m.quat.z:F6},{m.quat.w:F6})");
+            Debug.Log($"θ∥ = {m.thetaParRad:F6} rad   格坐标角 θ_b[0] = {(m.thetas != null && m.thetas.Length > 0 ? m.thetas[0] : 0):F6}");
+
+            // 落盘：整份记忆 JSON（含 ABCDE / 残差 / 四元数 / SU(2) / 概率 / 格坐标角度）
+            string path = MemoryInput.Save(mem, Application.persistentDataPath, "memory_" + mem.tag);
+            Debug.Log("记忆 JSON → " + path);
+        }
+        else
+        {
+            Debug.LogWarning("记忆未成立：" + (mem.memory != null ? mem.memory.note : mem.note));
+        }
+
+        // ================= 4. 多维分支的对照（把 Vector4(1,2,3,4) 走一遍） =================
+        //  原来这里写的是 u1..u41 = Complex(j,0)（虚部 0），
+        //  按"虚部恒为 i 角度才有意义"改成复数对 z_j = q_{2j} + i·q_{2j+1}：
+        //      (1,2,3,4) → z0 = 1+2i , z1 = 3+4i   （4 维 → 2 个复数）
+        //  再 th4 回推三维：每个复数 → 一个 3D 分量。
+        MemoryRecordSet demo = MemoryInput.ProcessVector(new double[] { 1, 2, 3, 4 }, "u4");
+        Debug.Log($"4D 路由: {demo.route}  分量 {demo.components.Length} 个  复数对 {demo.th4Components.Length} 个");
+        foreach (var c in demo.components)
+            Debug.Log($"  3D 分量 ({c.i0},{c.i1},{c.i2}) p = {c.p}   z = {c.z}   格坐标角 a = {c.lattice.a:F6}");
+        foreach (var t in demo.th4Components)
+            Debug.Log($"  复数对 {t.pairIndex}: uv = {t.uv} → th4 = {t.p}   相位 = {t.phase * Mathf.Rad2Deg:F3}°");
+        if (demo.axisPhase != null && demo.axisPhase.Length > 0)
+            Debug.Log($"  逐轴相位(虚部恒 i) = [{string.Join(", ", Array.ConvertAll(demo.axisPhase, v => (v * Mathf.Rad2Deg).ToString("F3") + "°"))}]");
+        Debug.Log($"  格坐标角 θ∥ = {demo.thetaPar:F6} rad   θ均值 = {demo.thetaMean:F6} rad   长度 = {demo.thetas?.Length ?? 0}");
+
+        // 单点 3D 也可直接当记忆（th4 与 nth4 互逆，这里回读做自检）
+        Vector2 uv2 = new Vector2(1f, 0f);
+        Vector3 y1 = sjyzc.th4(uv2, r.rp, d2Deg);
+        Complex zBack = sjyzc.nth4(y1, d2Deg, r.rp);
+        Debug.Log($"th4({uv2}) = {y1} → nth4 回读 = {zBack}");
+    }
+
+    public float[] ComputeProbabilities(List<Vector3> points, float d2, Vector3 v3, Vector3 C, float rp)
+    {
+        float d2Rad = d2 * Mathf.Deg2Rad;
+        float h = rp * Mathf.Cos(d2Rad);
+        float r = rp * Mathf.Sin(d2Rad);
+        float a = (rp + r) * 0.5f;//a权重，c跟随rp 和d2决定，c/a 大于1时，进去非线性 概率计算用双曲线 c/a小于 1 时用椭球计算
+        Vector3 u1 = Vector3.Cross(v3, Vector3.up).normalized;
+        if (u1.sqrMagnitude < 1e-6f) u1 = Vector3.Cross(v3, Vector3.forward).normalized;
+        Vector3 center = h * v3;
+
+        float e3 = (float)(Math.Cos(d2 * Mathf.Deg2Rad) * 2 / (1 + Math.Sin(d2 * Mathf.Deg2Rad)));
+        float c = h * e3;
+        Vector3 f1 = C + c * v3;
+        Vector3 f2 = C - c * v3;
+        float[] fff = new float[points.Count];
+        BatchProbability(points, f1, f2, a, fff);
+        return fff;
+    }
+    //如果是原点集那么直接计算椭球概率 尺度为2a即可，如果是sxxx构造那么就需要 高斯，
+    //那么是否可以直接跳过sxxx只改变尺度，如果不构造的话 rp 怎么来 v3也不存在
+    //所以必须先构造
+    public static void BatchProbability(List<Vector3> points, Vector3 F1, Vector3 F2, float a, float[] fff)
+    {
+
+        for (int i = 0; i < points.Count; i++)
+        {
+            Vector3 p = points[i];
+            float d1 = Vector3.Distance(p, F1);
+            float d2 = Vector3.Distance(p, F2);
+            float delta = d1 + d2 - 2f * a;
+            fff[i] = Mathf.Exp(-Mathf.Abs(delta) / (2f * a));
+        }
 
     }
 
-    // ====================================================
-    // 圆形统计
-    // ====================================================
-    static void PrintCircularStats(double[] angles, string name)
+    public static (Complex tau1, Complex tau2) ComputeTaus(Complex n1, Complex n2)
     {
-        // 圆形均值
-        double cosSum = angles.Average(a => Math.Cos(a));
-        double sinSum = angles.Average(a => Math.Sin(a));
-        double meanAngle = Math.Atan2(sinSum, cosSum);
-        double R = Math.Sqrt(cosSum * cosSum + sinSum * sinSum);
+        Complex K2 = Carlsonfk.K(n1); // K(2)
 
-        // 圆形标准差（Mardia 公式）
-        double std = Math.Sqrt(-2 * Math.Log(Math.Max(R, 1e-12)));
+        Complex Kprime2 = Carlsonfk.K(Complex.Sqrt(1 - n1 * n1)); // K(i√3)
 
-        Debug.Log($"[{name}] 圆形均值 = {meanAngle:F4}, " +
-                  $"集中度 R = {R:F4}, 圆形标准差 = {std:F4}");
-        // R ≈ 0.07（1/√N）→ 均匀分布
-        // R > 0.3 → 集中
+        Complex tau1 = Complex.ImaginaryOne * Kprime2 / K2;      // 模参数 tau = i*K'/K
+
+
+        Complex Ksqrt2 = Carlsonfk.K(n2); // K(√2)
+
+        Complex KprimeSqrt2 = Carlsonfk.K(Complex.Sqrt(1 - n2 * n2)); // K(i)
+
+        Complex tau2 = Complex.ImaginaryOne * KprimeSqrt2 / Ksqrt2;   // 模参数 tau = i*K'/K
+
+        if (tau1.Imaginary < 0) tau1 = -tau1;
+        if (tau2.Imaginary < 0) tau2 = -tau2;
+
+        return (tau1, tau2);
     }
 
-    static double CircularCorrelation(double[] a, double[] b)
+    public static (Vector3 F1, Vector3 F2) ExtractFoci(
+   List<Vector3> points,
+   float[] probFocus1, float sigma1,   // 统一 float
+   float[] probFocus2, float sigma2)
     {
-        // 圆形-圆形相关系数（Jammalamadaka）
-        int n = a.Length;
-        double aBar = Math.Atan2(
-            a.Average(x => Math.Sin(x)),
-            a.Average(x => Math.Cos(x)));
-        double bBar = Math.Atan2(
-            b.Average(x => Math.Sin(x)),
-            b.Average(x => Math.Cos(x)));
+        int n = points.Count;
+        if (n < 4 || probFocus1.Length != n || probFocus2.Length != n)
+            throw new System.ArgumentException("点数和概率数组长度不匹配或点数不足4");
 
-        double num = 0, denA = 0, denB = 0;
+        List<float> dist1 = new List<float>(n);
+        List<float> dist2 = new List<float>(n);
+
         for (int i = 0; i < n; i++)
         {
-            double da = Math.Sin(a[i] - aBar);
-            double db = Math.Sin(b[i] - bBar);
-            num += da * db;
-            denA += da * da;
-            denB += db * db;
+            float p1 = Mathf.Clamp(probFocus1[i], 1e-6f, 1f - 1e-6f);
+            float p2 = Mathf.Clamp(probFocus2[i], 1e-6f, 1f - 1e-6f);
+            dist1.Add(sigma1 * Mathf.Sqrt(-2f * Mathf.Log(p1)));
+            dist2.Add(sigma2 * Mathf.Sqrt(-2f * Mathf.Log(p2)));
         }
-        return num / Math.Sqrt(Math.Max(denA * denB, 1e-30));
-    }
 
-    // ====================================================
-    // T³ 联合结构
-    // ====================================================
-    static double[] JointConcentration(double[] a, double[] b, double[] c)
+        Vector3 F1 = FitFocus(points, dist1);
+        Vector3 F2 = FitFocus(points, dist2);
+        return (F1, F2);
+    }
+    public static Vector3 FitFocus(List<Vector3> points, List<float> distances)
     {
-        int n = a.Length;
-        // 三个角的联合圆形集中度
-        Complex sum1 = Complex.Zero, sum2 = Complex.Zero, sum3 = Complex.Zero;
-        for (int i = 0; i < n; i++)
+        int n = points.Count;
+        Vector3 p0 = points[0];
+        float d0 = distances[0];
+
+        // 构建线性系统 A * F = b
+
+        var A = Matrix<double>.Build.Dense(n - 1, 3);
+        var b = MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(n - 1);  // System.Numerics.Vector<> 同名, 需全限定
+        for (int i = 1; i < n; i++)
         {
-            sum1 += Complex.FromPolarCoordinates(1, a[i]);
-            sum2 += Complex.FromPolarCoordinates(1, b[i]);
-            sum3 += Complex.FromPolarCoordinates(1, c[i]);
-        }
-        double R = (sum1.Magnitude + sum2.Magnitude + sum3.Magnitude) / (3.0 * n);
+            Vector3 diff = points[i] - p0;
+            A[i - 1, 0] = 2.0 * diff.x;
+            A[i - 1, 1] = 2.0 * diff.y;
+            A[i - 1, 2] = 2.0 * diff.z;
 
-        // 平均最近邻距离（T³ 上的环形距离）
-        double sumNN = 0;
-        int count = 0;
-        for (int i = 0; i < Math.Min(n, 100); i++)
-        {
-            double minD = double.MaxValue;
-            for (int j = 0; j < n; j++)
-            {
-                if (i == j) continue;
-                double d = TorusDistSq(
-                    a[i], b[i], c[i],
-                    a[j], b[j], c[j]);
-                if (d < minD) minD = d;
-            }
-            sumNN += Math.Sqrt(minD);
-            count++;
+            double right = points[i].sqrMagnitude - p0.sqrMagnitude
+                           - (distances[i] * distances[i] - d0 * d0);
+            b[i - 1] = right;
         }
 
-        return new double[] { R, sumNN / count };
-    }
+        // 最小二乘解
+        var At = A.Transpose();
+        var AtA = At * A;
+        var Atb = At * b;
+        var solution = AtA.Solve(Atb);
 
-    static double TorusDistSq(double a1, double b1, double c1,
-                               double a2, double b2, double c2)
-    {
-        double da = WrapAngle(a1 - a2);
-        double db = WrapAngle(b1 - b2);
-        double dc = WrapAngle(c1 - c2);
-        return da * da + db * db + dc * dc;
-    }
-
-    static double WrapAngle(double d)
-    {
-        while (d > Math.PI) d -= 2 * Math.PI;
-        while (d < -Math.PI) d += 2 * Math.PI;
-        return d;
-    }
-
-    // ====================================================
-    // Fourier 分析
-    // ====================================================
-    static void PrintFourierModes(double[] a, double[] b, double[] c, int mode)
-    {
-        int n = a.Length;
-        Complex A = Complex.Zero, B = Complex.Zero, C = Complex.Zero;
-        for (int i = 0; i < n; i++)
-        {
-            A += Complex.FromPolarCoordinates(1, mode * a[i]);
-            B += Complex.FromPolarCoordinates(1, mode * b[i]);
-            C += Complex.FromPolarCoordinates(1, mode * c[i]);
-        }
-        A /= n; B /= n; C /= n;
-        Debug.Log($"k={mode}: |θ∥|={A.Magnitude:F4}, " +
-                  $"|θ30|={B.Magnitude:F4}, |θ45|={C.Magnitude:F4}");
-        // 噪声级 = 1/√N ≈ 0.07
-        // 显著 > 0.2 → 有 k 阶对称
-    }
-
-    // ====================================================
-    // 最近邻距离
-    // ====================================================
-    static double[] NearestNeighborDistances(double[] a, double[] b, double[] c, int sampleCount)
-    {
-        int n = a.Length;
-        int sample = Math.Min(sampleCount, n);
-        double[] result = new double[sample];
-
-        var rng = new System.Random(42);
-        var indices = Enumerable.Range(0, n).OrderBy(_ => rng.Next()).Take(sample).ToArray();
-
-        for (int k = 0; k < sample; k++)
-        {
-            int i = indices[k];
-            double minD = double.MaxValue;
-            for (int j = 0; j < n; j++)
-            {
-                if (i == j) continue;
-                double d = TorusDistSq(a[i], b[i], c[i], a[j], b[j], c[j]);
-                if (d < minD) minD = d;
-            }
-            result[k] = Math.Sqrt(minD);
-        }
-        return result;
-    }
-
-    static double StdDev(double[] x)
-    {
-        double m = x.Average();
-        return Math.Sqrt(x.Average(v => (v - m) * (v - m)));
-    }
-
-    // ====================================================
-    // 关键：检测特殊相位关系
-    // ====================================================
-    static void CheckPhaseRelations(double[] a, double[] b, double[] c)
-    {
-        int n = a.Length;
-
-        // 检验：θ30 - θ45 是否锁定？
-        double[] diff = new double[n];
-        for (int i = 0; i < n; i++)
-            diff[i] = WrapAngle(b[i] - c[i]);
-        double Rdiff = Math.Sqrt(
-            Math.Pow(diff.Average(x => Math.Cos(x)), 2) +
-            Math.Pow(diff.Average(x => Math.Sin(x)), 2));
-        Debug.Log($"R(θ30 - θ45) = {Rdiff:F4}  (> 0.3 → 锁定)");
-
-        // 检验：θ∥ + θ30 + θ45 是否锁在某值
-        double[] sum3 = new double[n];
-        for (int i = 0; i < n; i++)
-            sum3[i] = WrapAngle(a[i] + b[i] + c[i]);
-        double Rsum = Math.Sqrt(
-            Math.Pow(sum3.Average(x => Math.Cos(x)), 2) +
-            Math.Pow(sum3.Average(x => Math.Sin(x)), 2));
-        Debug.Log($"R(θ∥+θ30+θ45) = {Rsum:F4}");
-
-        // 检验：θ∥ = θ30 = θ45？(对角线)
-        double diagR = 0;
-        for (int i = 0; i < n; i++)
-        {
-            double d1 = WrapAngle(a[i] - b[i]);
-            double d2 = WrapAngle(b[i] - c[i]);
-            if (Math.Abs(d1) < 0.3 && Math.Abs(d2) < 0.3) diagR++;
-        }
-        Debug.Log($"接近对角线的比例 = {diagR / n:F4}");
-
-
-
-
-
-
-
+        return new Vector3((float)solution[0], (float)solution[1], (float)solution[2]);
     }
 
 
 
 
 
-
-
-
-
-}
-public static class ThreeAngles
-{
-    // z = a + b*tau, a,b ∈ [0,1)
-    // 返回 (a, b)
-    public static double DistFromAngles(
-       double a, double b, Complex tau)
-    {
-        // z = a + b*tau
-        double zr = a + b * tau.Real;
-        double zi = b * tau.Imaginary;
-        return Math.Sqrt(zr * zr + zi * zi);
-    }
-
-    // 乘积版本：三个角 + t30, t45 → 距离
-    public static double DistFromThreeAngles(
-        double thetaPar,
-        double theta30,
-        double theta45,
-        Complex t30, Complex t45)
-    {
-        // 归一化到 [-0.5, 0.5)
-        thetaPar = thetaPar - Math.Round(thetaPar);
-        theta30 = theta30 - Math.Round(theta30);
-        theta45 = theta45 - Math.Round(theta45);
-
-        double d1 = DistFromAngles(thetaPar, theta30, t30);
-        double d2 = DistFromAngles(thetaPar, theta45, t45);
-
-        return Math.Sqrt(d1 * d1 + d2 * d2);
-    }
-    public static (double a, double b) GridCoords(
-        Complex z, Complex tau,
-        int M = 30, int N = 30)
-    {
-        Complex bestLambda = Complex.Zero;
-        double bestDist = double.MaxValue;
-
-        for (int m = -M; m <= M; m++)
-            for (int n = -N; n <= N; n++)
-            {
-                Complex lambda = new Complex(m, 0)
-                               + new Complex(n, 0) * tau;
-                double d = (z - lambda).Magnitude;
-                if (d < bestDist)
-                {
-                    bestDist = d;
-                    bestLambda = lambda;
-                }
-            }
-
-        Complex w = z - bestLambda;
-        double b = w.Imaginary / tau.Imaginary;
-        double a = w.Real - b * tau.Real;
-
-        a = a - Math.Floor(a);
-        b = b - Math.Floor(b);
-        return (a, b);
-    }
-
-    // 三个角
-    public static (double thPar, double th30, double th45) Extract(
-        Complex z30, Complex z45,
-        Complex t30, Complex t45,
-        int M = 30, int N = 30)
-    {
-        var (a30, b30) = GridCoords(z30, t30, M, N);
-        var (a45, b45) = GridCoords(z45, t45, M, N);
-
-        // 共享实轴方向的相位：取 a30 和 a45 的平均
-        double thPar = 2 * Math.PI * 0.5 * (a30 + a45);
-
-        // 两个独立方向的相位
-        double th30 = 2 * Math.PI * b30;
-        double th45 = 2 * Math.PI * b45;
-
-        return (thPar, th30, th45);
-    }
-}
-
-
-
-public static class LieGroup
-{
-    // ============================================================
-    // 1. 辛形式矩阵 J（2N×2N）
-    // ============================================================
-    public static Matrix<double> BuildJ(int N)
-    {
-        int n = 2 * N;
-        var J = Matrix<double>.Build.Dense(n, n);
-        for (int i = 0; i < N; i++)
-        {
-            J[i, N + i] = 1;
-            J[N + i, i] = -1;
-        }
-        return J;
-    }
-
-    // ============================================================
-    // 2. 李代数 → 李群：M = exp(X)
-    //    X ∈ sp(2N, R)，M ∈ Sp(2N, R)
-    // ============================================================
-    public static Matrix<double> ExpToGroup(Matrix<double> X)
-    {
-        // MathNet 自带矩阵指数
-        return X.Exponential();
-    }
-
-    // ============================================================
-    // 3. 李群 → 李代数：X = log(M)
-    // ============================================================
-    public static Matrix<double> LogFromGroup(Matrix<double> M)
-    {
-        return M.Logarithm();
-    }
-
-    // ============================================================
-    // 4. 投影到辛李代数
-    //    X ∈ sp(2N) ⟺ X^T J + J X = 0
-    //    投影公式：X_proj = 0.5 * (X - J^{-1} X^T J)
-    // ============================================================
-    public static Matrix<double> ProjectToSpLie(Matrix<double> X, Matrix<double> J)
-    {
-        var Jinv = J.Inverse();
-        var Xt = X.Transpose();
-        var term2 = Jinv.Multiply(Xt).Multiply(J);
-        return 0.5 * (X - term2);
-    }
-
-    // ============================================================
-    // 5. 把任意 2N×2N 矩阵参数化为辛李代数
-    //    参数维度：N(2N+1)
-    // ============================================================
-    public static Matrix<double> FlatToSpLie(double[] flat, int N)
-    {
-        int n = 2 * N;
-        var X = Matrix<double>.Build.Dense(n, n);
-
-        // 分块：X = [[A, B], [C, -A^T]]
-        // A: N×N 任意，B: N×N 对称，C: N×N 对称
-        int idx = 0;
-
-        // A 块（N×N）
-        for (int i = 0; i < N; i++)
-            for (int j = 0; j < N; j++)
-                X[i, j] = flat[idx++];
-
-        // B 块（N×N 对称）
-        for (int i = 0; i < N; i++)
-            for (int j = i; j < N; j++)
-            {
-                double val = flat[idx++];
-                X[i, N + j] = val;
-                X[j, N + i] = val;
-            }
-
-        // C 块（N×N 对称）
-        for (int i = 0; i < N; i++)
-            for (int j = i; j < N; j++)
-            {
-                double val = flat[idx++];
-                X[N + i, j] = val;
-                X[N + j, i] = val;
-            }
-
-        // -A^T 块
-        for (int i = 0; i < N; i++)
-            for (int j = 0; j < N; j++)
-                X[N + i, N + j] = -X[j, i];
-
-        return X;
-    }
-
-    public static int SpLieDim(int N) { return N * (2 * N + 1); }
-
-    // ============================================================
-    // 6. 等差递推（李代数坐标下）
-    //    X_n = X_0 + n·d
-    // ============================================================
-    public static Matrix<double> LinearInterpInLie(
-        Matrix<double> X0, Matrix<double> XN, int n, int N_total)
-    {
-        double t = (double)n / N_total;
-        return (1 - t) * X0 + t * XN;
-    }
-
-    // ============================================================
-    // 7. 前后推中间（算术平均）
-    // ============================================================
-    public static Matrix<double> InferMiddleInLie(
-        Matrix<double> X_prev, Matrix<double> X_next)
-    {
-        return 0.5 * (X_prev + X_next);
-    }
-
-    // ============================================================
-    // 8. Sp(2N, R) 作用在 Siegel 矩阵 Ω 上
-    //    Ω → (A Ω + B)(C Ω + D)^{-1}
-    // ============================================================
-    public static Matrix<Complex> ApplyToSiegel(
-        Matrix<double> M, Matrix<Complex> Omega, int N)
-    {
-        // 分块 M = [[A, B], [C, D]]
-        var A = M.SubMatrix(0, N, 0, N).Map(x => new Complex(x, 0));
-        var B = M.SubMatrix(0, N, N, N).Map(x => new Complex(x, 0));
-        var C = M.SubMatrix(N, N, 0, N).Map(x => new Complex(x, 0));
-        var D = M.SubMatrix(N, N, N, N).Map(x => new Complex(x, 0));
-
-        var num = A * Omega + B;
-        var den = C * Omega + D;
-        return num * den.Inverse();
-    }
-}
-
-public class MemorySystem
-{
-    // ============================================================
-    // 状态
-    // ============================================================
-    public int N;                                // 椭圆曲线因子数
-    public double[] X_total;                     // 李代数记忆（10 维 for N=2）
-    public double thPar, th30, th45;             // 当前三个角
-    public List<Complex> exploredAngles;         // 探索出的复数角
-
-    // ============================================================
-    // 构造
-    // ============================================================
-    public MemorySystem(int N)
-    {
-        this.N = N;
-        X_total = new double[LieGroup.SpLieDim(N)];
-        exploredAngles = new List<Complex>();
-    }
-
-    // ============================================================
-    // 单步更新：从数据学习 + 累积
-    // ============================================================
-    public void Step(double[] X_delta)
-    {
-        // 1. 累积李代数
-        for (int i = 0; i < X_total.Length; i++)
-            X_total[i] += X_delta[i];
-
-        // 2. 投影到合法李代数（可选，防止数值漂移）
-        var J = LieGroup.BuildJ(N);
-        var X = LieGroup.FlatToSpLie(X_total, N);
-        X = LieGroup.ProjectToSpLie(X, J);
-
-        // 3. 反展平
-        X_total = SpLieToFlat(X, N);
-    }
-
-    private double[] SpLieToFlat(Matrix<double> X, int N)
-    {
-        var flat = new List<double>();
-        // A 块
-        for (int i = 0; i < N; i++)
-            for (int j = 0; j < N; j++)
-                flat.Add(X[i, j]);
-        // B 块（对称）
-        for (int i = 0; i < N; i++)
-            for (int j = i; j < N; j++)
-                flat.Add(X[i, N + j]);
-        // C 块（对称）
-        for (int i = 0; i < N; i++)
-            for (int j = i; j < N; j++)
-                flat.Add(X[N + i, j]);
-        return flat.ToArray();
-    }
-
-    // ============================================================
-    // 累积路径长度（用于检测系统行为）
-    // ============================================================
-    public double PathNorm()
-    {
-        double s = 0;
-        foreach (var x in X_total) s += x * x;
-        return Math.Sqrt(s);
-    }
-
-    // ============================================================
-    // 恢复 M_total
-    // ============================================================
-    public Matrix<double> GetMTotal()
-    {
-        var X = LieGroup.FlatToSpLie(X_total, N);
-        return LieGroup.ExpToGroup(X);
-    }
-
-    // ============================================================
-    // 从任意两点恢复整条链（等差假设）
-    // ============================================================
-    public double[][] DecodeChain(int totalSteps)
-    {
-        double[][] chain = new double[totalSteps + 1][];
-        for (int n = 0; n <= totalSteps; n++)
-        {
-            chain[n] = new double[X_total.Length];
-            double t = (double)n / totalSteps;
-            for (int k = 0; k < X_total.Length; k++)
-                chain[n][k] = t * X_total[k];  // X_0 = 0
-        }
-        return chain;
-    }
-
-    // ============================================================
-    // 前后推中间
-    // ============================================================
-    public double[] InferMiddle(double[] X_prev, double[] X_next)
-    {
-        double[] mid = new double[X_prev.Length];
-        for (int i = 0; i < mid.Length; i++)
-            mid[i] = 0.5 * (X_prev[i] + X_next[i]);
-        return mid;
-    }
-}
-public static class ComplexToAngle
-{
-    // ============================================================
-    // 1. 模参数 τ → 角度（via λ(τ) 的相位）
-    // ============================================================
-    public static double TauToAngle(Complex tau)
-    {
-        Complex q = Complex.Exp(new Complex(0, Math.PI) * tau);
-        Complex t2 = Theta2(q);
-        Complex t3 = Theta3(q);
-        Complex lambda = Complex.Pow(t2 / t3, 4);
-        return lambda.Phase;   // ∈ (-π, π]
-    }
-
-    // ============================================================
-    // 2. 角度 → 模参数 τ（粗反解）
-    // ============================================================
-    public static Complex AngleToTau(double angle)
-    {
-        // 从 λ 反推 τ 需要数值求解
-        // 简化版本：默认映射到 i 附近的模参数
-        Complex lambda_target = Complex.FromPolarCoordinates(1, angle);
-
-        // 用牛顿法解 λ(τ) = lambda_target
-        Complex tau = new Complex(0, 1);   // 初值
-        for (int iter = 0; iter < 30; iter++)
-        {
-            Complex q = Complex.Exp(new Complex(0, Math.PI) * tau);
-            Complex t2 = Theta2(q);
-            Complex t3 = Theta3(q);
-            Complex lambda = Complex.Pow(t2 / t3, 4);
-
-            Complex diff = lambda - lambda_target;
-            if (diff.Magnitude < 1e-8) break;
-
-            // 数值导数
-            Complex h = new Complex(1e-6, 0);
-            Complex qh = Complex.Exp(new Complex(0, Math.PI) * (tau + h));
-            Complex lambda_h = Complex.Pow(Theta2(qh) / Theta3(qh), 4);
-            Complex dlambda = (lambda_h - lambda) / h;
-
-            if (dlambda.Magnitude < 1e-15) break;
-            tau -= diff / dlambda;
-        }
-        return tau;
-    }
-
-    // ============================================================
-    // 3. 复数角 jd2 → (角度, 半径)
-    // ============================================================
-    public static (double angle, double radius) Jd2ToAngleRadius(Complex jd2)
-    {
-        return (jd2.Phase, jd2.Magnitude);
-    }
-
-    // ============================================================
-    // 4. (角度, 半径) → 复数角 jd2
-    // ============================================================
-    public static Complex AngleRadiusToJd2(double angle, double radius)
-    {
-        return Complex.FromPolarCoordinates(radius, angle);
-    }
-
-    // ============================================================
-    // 5. 计算复数角 jd2（从 d1, d2）
-    // ============================================================
-    public static Complex ComputeComplexJd2(double d1, double d2)
-    {
-        double k = Math.Sin(d2 * Math.PI / 180);
-        if (Math.Abs(k) < 1e-10) return Complex.Zero;
-
-        double dk = 1 - 4 * k * k;
-        Complex jk = Complex.Sqrt(new Complex(dk, 0));
-
-        Complex e1 = (1 - jk) / (2 * k);
-        Complex e2 = (1 + jk) / (2 * k);
-
-        Complex sj = (e2 * e2 - 1) / (e2 * e2 + 1);
-
-        return Complex.Asin(sj) * (180 / Math.PI);
-    }
-
-    // ============================================================
-    // 6. 从 jd2 反推 (d1, d2)
-    // ============================================================
-    public static (double d1, double d2) Jd2ToAngles(Complex jd2)
-    {
-        // jd2 = asin(sj)·180/π → sj = sin(jd2·π/180)
-        Complex sj = Complex.Sin(jd2 * Math.PI / 180);
-
-        // sj = (e2²-1)/(e2²+1) → e2² = (1+sj)/(1-sj)
-        Complex e2_sq = (1 + sj) / (1 - sj);
-        Complex e2 = Complex.Sqrt(e2_sq);
-
-        // 从 e2 反推 k：2k·e2 = 1 + jk，且 jk² = 1 - 4k²
-        // 简化：假设 k 接近 0.5
-        double k = 1.0 / (e2.Magnitude + 1);
-        k = Math.Max(0.001, Math.Min(0.999, k));
-
-        double d2 = Math.Asin(k) * 180 / Math.PI;
-        double d1 = 45 - d2;
-        return (d1, d2);
-    }
-
-    // ============================================================
-    // 7. 环面距离
-    // ============================================================
-    public static double TorusDistance(double a, double b)
-    {
-        double d = Math.Abs(a - b);
-        return Math.Min(d, 2 * Math.PI - d);
-    }
-
-    public static double TorusDistanceN(double[] a, double[] b)
-    {
-        double sum = 0;
-        for (int i = 0; i < a.Length; i++)
-        {
-            double d = TorusDistance(a[i], b[i]);
-            sum += d * d;
-        }
-        return Math.Sqrt(sum);
-    }
-
-    // ============================================================
-    // 8. 约束检查（4D/5D/6D）
-    // ============================================================
-    public static bool PassAllConstraints(Complex jd2)
-    {
-        // 4D：合法性
-        if (double.IsNaN(jd2.Real) || double.IsNaN(jd2.Imaginary))
-            return false;
-
-        var (d1, d2) = Jd2ToAngles(jd2);
-        if (d1 < 0 || d1 > 45) return false;
-        if (d2 < 0 || d2 > 45) return false;
-
-        // 5D：η 合法性
-        double eta = jd2.Imaginary;
-        if (Math.Abs(eta) > 10.0) return false;
-        if (Math.Abs(eta) < 1e-6) return false;
-
-        // 6D：Hecke 闭合
-        if (!IsHeckeClosed(eta, 1.0)) return false;
-
-        return true;
-    }
-
-    public static bool IsHeckeClosed(double eta, double latticePeriod,
-                                     double tol = 1e-3, int maxT = 100)
-    {
-        if (Math.Abs(eta) < 1e-6) return true;
-        for (int T = 1; T <= maxT; T++)
-        {
-            double product = eta * T / latticePeriod;
-            if (Math.Abs(product - Math.Round(product)) < tol)
-                return true;
-        }
-        return false;
-    }
-
-    // ============================================================
-    // 9. Theta 函数
-    // ============================================================
-    public static Complex Theta2(Complex q)
-    {
-        Complex sum = Complex.Zero;
-        for (int n = 0; n < 60; n++)
-            sum += Complex.Pow(q, n * (n + 1));
-        return 2 * Complex.Pow(q, 0.25) * sum;
-    }
-
-    public static Complex Theta3(Complex q)
-    {
-        Complex sum = Complex.One;
-        for (int n = 1; n < 60; n++)
-            sum += 2 * Complex.Pow(q, n * n);
-        return sum;
-    }
 }

@@ -66,7 +66,14 @@ public static class LensVolumeSimple
         public float alpha; // arccos(g/2)  球冠半角(弧度)
     }
 
-    /// <summary>逐点求 (d, g, I, V)。只要两条等参数化的路径。</summary>
+    // ⚠ Jacobi 场二阶变分已【搬出】本文件 —— 见 IndexForm.cs。
+    //   原因：它依赖 uvs/pointsA/pointsB 语义，而 Jacobi 场只需要两条曲线的几何。
+    //   IndexForm.cs 里同时给出两种点对应（同参数 / 最近点）与三项质量指标
+    //   （尖峰比、top5 集中度、切向比），调用方必须自己检查（见该文件头部注释）。
+
+    /// <summary>
+    /// 逐点求 (d, g, I, V)。只要两条等参数化的路径。
+    /// </summary>
     public static Lens[] Compute(List<Vector3> pointsA, List<Vector3> pointsB)
     {
         if (pointsA == null || pointsB == null) return new Lens[0];

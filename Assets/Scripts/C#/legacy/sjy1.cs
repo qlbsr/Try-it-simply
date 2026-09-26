@@ -804,7 +804,12 @@ public static class JsonVectorParser
     }
     public static VectorList jsonpy(string filename)
     {
+#if DSH_VERIFY_HARNESS
+        // 独立校验用：直接从磁盘读（不参与 Unity 编译，见 Assets/Scripts/C#/_tmp_verify）
+        string jsonText = File.ReadAllText(filename);
+#else
         UnityEngine.TextAsset jsonText = Resources.Load<UnityEngine.TextAsset>(filename);
+#endif
         JArray jArray = JArray.Parse(jsonText.text);
         VectorList relist = new VectorList();
         foreach (var item in jArray)  // item 是 JToken 类型

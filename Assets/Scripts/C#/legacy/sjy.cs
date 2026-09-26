@@ -19,6 +19,10 @@ public class sjy
     public Vector3 vss;
     public List<Vector3> uvss;
     public Vector2[] uvs;
+    public List<float> ts;          // 点相对该椭圆的角度参数 t = atan2(ξ2/b, ξ1/a)（ξ = 点 - 椭圆心）
+    public List<float> us;          // 归一化弧长 u(t) = s(t)/c3（等距意义下的位置）
+    public List<float> argTaus;     // 切向方向角 arg tau = atan2(b cos t, -a sin t)
+    public List<float> ds;          // 到局部轴 u2 = normalize(c1-c2) 的垂距 / rp（"准确位置"）
     public float theta2;
     public float H;
  
@@ -202,91 +206,11 @@ public class sjy
             float d1 = Vector3.Distance(p, F1);
             float d2 = Vector3.Distance(p, F2);
             float delta = d1 + d2 - 2f * a;
-            fff[i] = Mathf.Exp(-Mathf.Pow(delta, 2) /8f * a * a);
+            fff[i] = Mathf.Exp(-Mathf.Pow(delta, 2) /(8f * a * a));
         }
 
     }
-    public Vector2[] MapDoubleConeToLeaf(List<Vector3> points)
-    {
-        // 新锥几何参数
-       
-        float alpha = d2 * Mathf.Deg2Rad;
-        float h = rp * Mathf.Cos(alpha);             // 原锥高
-        float R = rp * Mathf.Sin(alpha);             // 原底面半径
-        float H = Mathf.PI * R;                      //高
-        float HR = 1f / 2f * h;                      //半径
-        float fzj = Mathf.Atan2(0.5f * h, H);
-        Vector3[] v1 = new Vector3[2];
-      
-        var sols = ComplexAngleSolver.FindSolutions(alpha);
-
-        foreach (var z in sols)
-        {
-
-            if (Mathf.Abs((float)z.Imaginary) < 1e-6f)   // 虚部足够小，视为实数
-            {
-                theta2 = (float)z.Real;
-                break;
-            }
-        }
-        if (theta2 != 0)
-        {
-            v1 = th2(theta2, H);
-
-        }
-        else
-        {
-            v1 = th2(fzj, H);
-        }
-
-       
-        v3 = (v1[0] - v1[1]).normalized;//防止角度
-        uvs = new UnityEngine.Vector2[points.Count];
-        uvss = new List<Vector3>();
-        for (int i = 0; i < points.Count; i++)
-        {
-            Vector3[] v;
-            if (theta2 != 0)
-            {
-                v = th2(theta2, points[i].y);
-
-            }
-            else
-            {
-                v = th2(fzj, points[i].y);
-            }
-
-            float h1 = Vector3.Distance(v[0], v[1]);
-            float y = h1 / h;
-            float Vc = (float)(y * y * y * (1f / 3f) * Math.PI * H * (1f / 4f) * h * h);
-            Vector3 u2 = (v[0] - v[1]).normalized;
-            Quaternion q = Quaternion.FromToRotation(v3, u2);
-            Vector3 v_ = new Vector3(points[i].x * y, points[i].y * y, points[i].z * y);
-            v_ = q * v_;
-            Debug.Log(points[i]);
-            Debug.Log(v_);
-            Vector3 C = new Vector3(0, y * H, 0);
-
-            float c2 = points[i].magnitude * y;
-            float[] f = dd2(Vector3.zero, C, v_);
-            float c3 = f[0];
-            float x = (c3 / c2);
-            float x2 = (c3 / h1);
-            float w1 = (float)Math.Sqrt(x * x - 1);
-            float w2 = (float)Math.Sqrt(x2 * x2 - 1);
-            double cAxis = Math.Abs(h1 * w2 - h1 * w1) / (2.0 * Math.PI);
-            float vabc = (float)(Math.PI * cAxis * cAxis * c3);
-            Vector3 e1 = Vector3.Cross(v3, Vector3.up).normalized;
-            Vector3 e2 = Vector3.Cross(v3, e1).normalized;
-            Vector3 d = points[i];
-            Vector3 perp = d - Vector3.Dot(d, v3) * v3;
-            float theta_i = Mathf.Atan2(Vector3.Dot(perp, e2), Vector3.Dot(perp, e1));
-
-            float rho = Mathf.Pow(c2 / rp, 1f / Mathf.Sin(theta2 * Mathf.Deg2Rad));
-            uvs[i] = new Vector2(rho * Mathf.Cos(theta_i), rho * Mathf.Sin(theta_i));
-        }
-        return uvs;
-    }
+   
 
 
 
@@ -326,70 +250,33 @@ public class sjy
         // 6. 半轴（最大面积内切椭圆的半轴 = sqrt(λ/2)）
         float a_ell = Mathf.Sqrt(Mathf.Max(0, lambda1 / 2f));
         float b_ell = Mathf.Sqrt(Mathf.Max(0, lambda2 / 2f));
-        if (b_ell < 1e-6f) b_ell = a_ell * 0.1f;  // 防止退化导致除零
-                                                  // 7. 周长（拉马努金近似）
-        float C_ell = Mathf.PI * (3f * (a_ell + b_ell) -
-                      Mathf.Sqrt((3f * a_ell + b_ell) * (a_ell + 3f * b_ell)));
-        // 8. 绕长轴旋转的椭球体积
-        return new float[] { C_ell, a_ell, b_ell, center.x, center.y };
-    }
-
-
-
-
-
-
-
-
-
-
-
-
-
-    public Vector3 th4(Vector2 uvs)
-    {
-        float Rs = Mathf.Sqrt(uvs.x * uvs.x + uvs.y * uvs.y);
-        float thetas = Mathf.Atan2(uvs.y, uvs.x);
-        if (thetas < 0) thetas += 2 * Mathf.PI;
-        float r = rp * Mathf.Pow(Rs, (float)Mathf.Sin(d2 * Mathf.Deg2Rad));
-        float phis = thetas * (float)Mathf.Sin(d2 * Mathf.Deg2Rad);
-        float rs = r * Mathf.Sin(d2 * Mathf.Deg2Rad);
-        float zs = r * Mathf.Cos(d2 * Mathf.Deg2Rad);
-        Quaternion qs = Quaternion.FromToRotation(Vector3.forward, v3.normalized);
-        Quaternion qs2 = Quaternion.FromToRotation(Vector3.forward, -v3.normalized);
-        Vector3 vs3 = new Vector3(rs * Mathf.Cos(phis), rs * Mathf.Sin(phis), zs);
-        uvss.Add((qs * vs3).normalized);
-        uvss.Add((qs2 * vs3).normalized);
-        return vs3;
-    }
-    public Complex InverseTh4(Vector3 vs3,float d2)
-    {
-        d2 = d2*Mathf.Deg2Rad;
-        // 1. 计算 rs, zs, phis
-        float rs = Mathf.Sqrt(vs3.x * vs3.x + vs3.y * vs3.y);
-        float zs = vs3.z;
-        float phis = Mathf.Atan2(vs3.y, vs3.x);
-        if (phis < 0) phis += 2 * Mathf.PI;
-
-        // 2. 计算 r 和 thetas
-        float r = Mathf.Sqrt(rs * rs + zs * zs);
-        float sin_d2 = Mathf.Sin(d2 );
-        float cos_d2 = Mathf.Cos(d2 );
-        // 验证：rs = r * sin_d2, zs = r * cos_d2，若不一致则可能有误差
-        // 但假设数据一致，直接由 phis 求 thetas
-        float thetas = phis / sin_d2;
-        // 将 thetas 归一化到 [0, 2π)
-        while (thetas < 0) thetas += 2 * Mathf.PI;
-        while (thetas >= 2 * Mathf.PI) thetas -= 2 * Mathf.PI;
-
-        // 3. 计算 Rs
-        float Rs = Mathf.Pow(r / rp, 1.0f / sin_d2);
-
-        // 4. 构造 uvs
-        float u = Rs * Mathf.Cos(thetas);
-        float v = Rs * Mathf.Sin(thetas);
-     
-        return new Complex(u, v);
+        // 不再造 b = 0.1a 的假椭圆：三个点不重合 => Steiner 内切椭圆良定义；
+        // 极端扁平时 b->0、c3->4a 是正确极限（E(1)=1），精确的 4aE(e) 天然兼容；
+        // 而 0.1a 那个兜底会把一个薄片伪造成 10:1 的椭圆，直接污染 c3/cAxis/vabc/q。
+        // 7. 周长 = 4a·E(e)：完全第二类椭圆积分（模量 e）
+        //    原写法是拉马努金 II 近似，在极端扁率下实测相对误差达 2.4e-3（与 scipy.ellipe 比对）。
+        //    这里改用本仓库自带的 Carlson 实现 Elliptic.E(k)，把"环切面 = 椭圆积分"这一条做成精确的。
+        double e_mod = Math.Sqrt(Math.Max(0.0, 1.0 - (double)b_ell * b_ell / ((double)a_ell * a_ell)));
+        float C_ell = (float)(4.0 * (double)a_ell * Elliptic.E(e_mod));
+        // 8. 点相对该椭圆的角度参数 t、归一化弧长 u(t)、切向方向 arg tau
+        //    注意：点本身一般【不在】这个椭圆上（v_ 是三角形顶点，椭圆内切于三边中点），
+        //    t 只是它在同一参数化 (a cos t, b sin t) 下的角度坐标，不是"点在椭圆上的位置"。
+        //    s(t) = a*(E(e) - E(pi/2 - t, e))，  c3 = 4aE(e)，  u = s/c3 属于 [0,1)
+        //    arg tau = atan2(b*cos t, -a*sin t)：该参数处切向的【方向】，不是位置
+        double x1 = (double)C2.x - center.x;
+        double x2 = (double)C2.y - center.y;
+        double aD = Math.Max((double)a_ell, 1e-12);
+        double bD = (double)b_ell;
+        float tPar = (float)Math.Atan2(x2 / Math.Max(bD, 1e-12), x1 / aD);
+        double c3D = 4.0 * aD * Elliptic.E(e_mod);
+        double sT = aD * (Elliptic.E(e_mod) - Elliptic.EInc(Math.PI / 2.0 - tPar, e_mod));
+        sT = ((sT % c3D) + c3D) % c3D;                 // 折回 [0, c3)
+        float uArc = (float)(sT / c3D);
+        float argTau = (float)Math.Atan2(bD * Math.Cos(tPar), -aD * Math.Sin(tPar));
+        // 9. 返回 (C_ell, a, b, center.x, center.y, t, u, argTau)
+        //    体积比 vabc/Vc 与 cAxis 已舍弃：c3/(2*pi*cAxis) 中位数 1.5333，不是圆柱
+        //    （原来的 w1/w2 = sqrt((c3/c2)^2-1) 与 cAxis 因此一并删除）
+        return new float[] { C_ell, a_ell, b_ell, center.x, center.y, tPar, uArc, argTau };
     }
     public Vector3[] th2(float theta, float H)
     {
@@ -573,8 +460,7 @@ public class sjy
     {
 
         Vector3 v_flat = v3;
-       ;
-        Vector3 v_2 = v;   // (minDir - maxDir).normalized
+        Vector3 v_2 = vss;   
 
         // 求 R_ray 及其逆
         Quaternion R_ray = Quaternion.FromToRotation(Vector3.forward, v_flat);
@@ -603,6 +489,22 @@ public class sjy
         float zLength = Mathf.Sqrt((float)r[2]); // 因为 r 是方差，标准差是其平方根，代表实际长度
         float z2 = 1 - zLength;
         Vector3 v_final = R_space * ez_bent * zLength;//圆锥的数据分布
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
         Vector3 V_3 = Vector3.Cross(v_final, v_2).normalized;
 
         V_A = Vector3.zero + V_3 * z2;
@@ -846,218 +748,41 @@ public class sjy
     //      -> stiffnessProj = Vn ⊙ 0.5*H*z     透镜体积作刚度系数
     //      不再需要: Vss1 抛物线 / MapUVToS3 / S^3 / SphericalRBF / 不完全 Beta
     // ==================================================================
-    public void rbf(List<Vector3> points1, List<Vector3> points2, float[] vt)
-    {
-        // ---------- 1) 逐点透镜场:  (u,v) -> d,g -> I,V ----------
-        var L = LensVolumeSimple.ComputeLeafLens(uvs, rp, d2, v3, 16);
-        float[] Vn = LensVolumeSimple.LogNormalize(L.V);
-
-        float gmin = float.MaxValue, gmax = float.MinValue, xmin = 1f, xmax = 0f, vnSum = 0f;
-        for (int i = 0; i < L.Count; i++)
-        {
-            if (L.g[i] < gmin) gmin = L.g[i];
-            if (L.g[i] > gmax) gmax = L.g[i];
-            float xx = 1f - 0.25f * L.g[i] * L.g[i];
-            if (xx < xmin) xmin = xx;
-            if (xx > xmax) xmax = xx;
-            vnSum += Vn[i];
-        }
-        Debug.Log($"[rbf] 透镜场 g in [{gmin:F4},{gmax:F4}]  x=1-g^2/4 in [{xmin:F4},{xmax:F4}]" +
-                  $"  Vn 均值 {(L.Count > 0 ? vnSum / L.Count : 0f):F4}");
-
-        // ---------- 2) uvss 仍按原样填 (外势项与取向项要用) ----------
-        float maxI = 0f;
-        for (int i = 0; i < L.Count; i++) if (L.I[i] > maxI) maxI = L.I[i];
-        if (maxI <= 0f) maxI = 1f;
-        for (int i = 0; i < L.Count; i++) th4(new Vector2(L.I[i] / maxI, Vn[i]));
-
-        // ---------- 3) 概率场 Hessian: 叶面局部二次拟合, 不再走 RBF ----------
-        float[] w_prob = AverageProbabilitySequence(q);
-        var H = LensVolumeSimple.LocalQuadHessian(uvs, w_prob, 12);
-        int hBad = 0;
-        for (int i = 0; i < H.H_uu.Length; i++)
-            if (float.IsNaN(H.H_uu[i]) || float.IsNaN(H.H_uv[i]) || float.IsNaN(H.H_vv[i])) hBad++;
-        Debug.Log($"[rbf] LocalQuadHessian 非有限 {hBad}/{uvs.Length}");
-
-        // ---------- 4) 三个势 ----------
-        float[] externalPotential = new float[uvs.Length];
-        for (int i = 0; i < uvs.Length; i++)
-            externalPotential[i] = Vector3.Dot(uvss[i], vss);
-
-        Complex[] gradStandard = NumericalGradient(uvs, externalPotential, 12);
-        Complex[] AB_vals = new Complex[uvs.Length];
-        for (int i = 0; i < uvs.Length; i++)
-            AB_vals[i] = 0.5f * new Complex((float)gradStandard[i].Real,
-                                           -(float)gradStandard[i].Imaginary);
-
-        // 刚度 × 曲率: 透镜体积乘在 Hessian 投影上
-        // 注意: v2sjy.cs 用的是 System.Numerics.Complex, 这里逐点转过来
-        System.Numerics.Complex[] stiffSys = LensVolumeSimple.StiffnessProjectionFromH(uvs, H, Vn);
-        Complex[] stiffnessProj = new Complex[uvs.Length];
-        for (int i = 0; i < uvs.Length; i++)
-            stiffnessProj[i] = new Complex(stiffSys[i].Real, stiffSys[i].Imaginary);
-
-        xl4(point2[0]);
-        float[] avg = new float[uvs.Length];
-        for (int k = 0; k < uvs.Length; k++)
-        {
-            float sum = 0f;
-            int count1 = 0;
-            foreach (var dir in uvss)
-            {
-                if (p.ContainsKey(dir))
-                {
-                    sum += Quaternion.Angle(p[dir][k], R_total);
-                    count1++;
-                }
-            }
-            avg[k] = sum / Mathf.Max(count1, 1);
-        }
-        Complex[] gradSt = NumericalGradient(uvs, avg, 12);
-        Complex[] quatGrad = new Complex[uvs.Length];
-        for (int i = 0; i < uvs.Length; i++)
-            quatGrad[i] = 0.5f * new Complex((float)gradSt[i].Real, -(float)gradSt[i].Imaginary);
-
-        BuildABCD(stiffnessProj, AB_vals, quatGrad);
-    }
-
-    public void rbf_RBF(List<Vector3> points1, List<Vector3> points2, float[] vt)
-    {
-        LocalLensVolumeExtractor.ComputeAllFeatures(points1, points2,
-       out float[] I_arr, out float[] V_arr);
-        Vector2[] V2 = new Vector2[I_arr.Length];
-        float maxI = I_arr.Max(), maxV = V_arr.Max();
-        for (int i = 0; i < I_arr.Length; i++)
-        {
-            V2[i] = new Vector2(I_arr[i] / maxI, V_arr[i] / maxV);
-            th4(V2[i]);
-        }
-        float[] w_float = AverageProbabilitySequence(q);
-        double[] w = Array.ConvertAll(w_float, v => (double)v);
-        Vector4[] x = MapUVToS3(uvs, V2);
-        for (int i = 0; i < x.Length; i++) x[i].Normalize();
-
-        double totalAngle = 0;
-        int pairCount = 0;
-        for (int i = 0; i < x.Length; i++)
-        {
-            for (int j = i + 1; j < x.Length; j++)
-            {
-                float dot = Vector4.Dot(x[i], x[j]);
-                dot = Mathf.Clamp(dot, -1f, 1f);
-                double angle = Math.Acos(dot);
-                totalAngle += angle;
-                pairCount++;
-            }
-        }
-
-        double avgAngle = totalAngle / pairCount;
-        double sigma = avgAngle * 0.8;
-        double lambda = 1e-3;
-        var rbfModel = new SphericalRBF(x, w, sigma, lambda);
-        Vector4 testPoint = new Vector4(0.5f, 0.3f, 0.7f, 0.4f);
-        testPoint.Normalize();
-        double predictedValue = rbfModel.Predict(testPoint);
-
-        double pred0 = rbfModel.Predict(x[0]);
-
-        double[] rbfWeights = rbfModel.GetWeights();
-        float[] externalPotential = new float[uvs.Length];
-        for (int i = 0; i < uvs.Length; i++)
-        {
-            // 计算该流线方向在色散主轴 Bvec 上的投影
-            // 这就是该流线受到的"外力势能"
-            externalPotential[i] = Vector3.Dot(uvss[i], vss);
-
-        }
-        Complex[] uvComplex = uvs.Select(uv => new Complex(uv.x, uv.y)).ToArray();
-        Complex[] gradStandard = NumericalGradient(uvs, externalPotential, 12);
-
-        // 第 3 步：转换为复梯度 ∂/∂z = 0.5 * (dw/du - i * dw/dv)
-        Complex[] AB_vals = new Complex[uvs.Length];
-        for (int i = 0; i < uvs.Length; i++)
-        {
-            float dw_du = (float)gradStandard[i].Real;
-            float dw_dv = (float)gradStandard[i].Imaginary;
-            // 这就是您要的 "色散外力势梯度"！
-            AB_vals[i] = 0.5f * new Complex(dw_du, -dw_dv);
-
-        }
-        // 1. 预测 w 值（如果已训练好 rbfModel）
-
-        Vector4[] X_all = MapUVToS3(uvs, V2);
-        for (int i = 0; i < X_all.Length; i++)
-            X_all[i].Normalize();
-
-        // 2. 预测所有点的 w
-        float[] w_pred = new float[uvs.Length];
-        for (int i = 0; i < uvs.Length; i++)
-        {
-            w_pred[i] = (float)rbfModel.Predict(X_all[i]);
-        }
-
-        // 2. 计算一阶梯度
-        Complex[] gradW = NumericalGradient(uvs, w_pred, 12);
-
-        // 3. 计算 Hessian 分量
-        // 对 gradW 的实部（∂w/∂u）和虚部（∂w/∂v）分别求梯度
-        float[] du = gradW.Select(c => (float)c.Real).ToArray();
-        float[] dv = gradW.Select(c => (float)c.Imaginary).ToArray();
-
-        Complex[] grad_du = NumericalGradient(uvs, du, 12); // H_uu + i H_uv
-        Complex[] grad_dv = NumericalGradient(uvs, dv, 12); // H_uv + i H_vv
-
-        // 4. 构造刚度投影势
-        Complex[] stiffnessProj = new Complex[uvs.Length];
-        for (int i = 0; i < uvs.Length; i++)
-        {
-            float u = uvs[i].x, v = uvs[i].y;
-            float H_uu = (float)grad_du[i].Real;
-            float H_uv = (float)grad_du[i].Imaginary; // 或 grad_dv[i].Real
-            float H_vv = (float)grad_dv[i].Imaginary;
-
-            // 投影：0.5 * H * z
-            stiffnessProj[i] = 0.5f * new Complex(H_uu * u + H_uv * v, H_uv * u + H_vv * v);
-
-        }
-
-        xl4(point2[0]);
-        float[] avg = new float[uvs.Length];
-        for (int k = 0; k < uvs.Length; k++)
-        {
-            float sum = 0f;
-            int count1 = 0;
-            foreach (var dir in uvss)
-            {
-                if (p.ContainsKey(dir))
-                {
-                    sum += Quaternion.Angle(p[dir][k], R_total);
-                    count1++;
-                }
-            }
-            avg[k] = sum / count1;
-        }
-        Complex[] gradSt = NumericalGradient(uvs, avg, 12);
-
-        // 3. 转换为复梯度 ∂/∂z = 0.5 * (∂/∂u - i ∂/∂v)
-        Complex[] quatGrad = new Complex[uvs.Length];
-        for (int i = 0; i < uvs.Length; i++)
-        {
-            float dw_du = (float)gradSt[i].Real;
-            float dw_dv = (float)gradSt[i].Imaginary;
-            quatGrad[i] = 0.5f * new Complex(dw_du, -dw_dv);
-
-        }
-        BuildABCD(stiffnessProj, AB_vals, quatGrad);
-    }
+    
 
     // ==================================================================
-    //  三个势 -> totalGrad -> FitPolynomial -> ABCD -> tau -> j
+    //  势 -> totalGrad -> FitPolynomial -> ABCD -> tau -> j
     //  (原 rbf 尾部原样保留, 供新旧两条路共用)
+    //
+    //  ★ 本轮新增第 4 项：Jacobi 场二阶变分势能
+    //      totalGrad[i] = 6 * ( 刚度[i] + 外势[i] + 取向[i] + jacobiTerm[i] )
+    //    · jacobiTerm 由 IndexForm.cs 产出（逐点，长度必须 = uvs.Length）
+    //      IndexForm.Result.UJacobi[] = -|J_perp|^2/R_s^2，恒 <= 0
+    //    · 必须先归一化到 [0,1]（它无下界，直接加会让最优解变成"把 J 放大到无穷"）；
+    //      用 LensVolumeSimple.LogNormalize 时【要排除两个端点】（J_perp 在端点为 0，
+    //      log 尺度会被拉开 30+ 个数量级，把内部点全压到同一端）。
+    //    · 与 Vn 同索引、同源（都是同一个雅可比场 J 的泛函）⇒ 元素对元素相加。
+    //    · 置 null 即退回旧的三项行为。
     // ==================================================================
+
+    /// <summary>
+    /// Jacobi 场二阶变分势能项（可选第 4 项）。null = 退回旧的三项行为。
+    ///
+    /// ★ 一行接线（IndexForm 已经把取幅值 + 归一化都做好了）：
+    ///     var idx = IndexForm.Compute(arcA, arcB, R_s, IndexForm.Correspondence.SameParameter);
+    ///     jacobiTerm = IndexForm.ToComplex(idx.WjNorm);
+    ///   长度必须 = uvs.Length（逐弧采样点，与 Vn 同索引）。
+    ///
+    ///   ⚠ 若手工构造：必须先取幅值（UJacobi 恒 &lt;= 0），再归一化到 [0,1]；
+    ///     归一化的尺度要取【分位数】（默认 2%~98%），不能取 min/max ——
+    ///     J_perp 在两端严格为 0，min/max 会把尺度拉开 30+ 个数量级，
+    ///     内部点全被压到同一端，归一化后近似常数（等于白加）。
+    /// </summary>
+    public Complex[] jacobiTerm = null;
+
     private void BuildABCD(Complex[] stiffnessProj, Complex[] AB_vals, Complex[] quatGrad)
     {
-        Complex replacement = InverseTh4(v3, d2);
+        Complex replacement = 0;
 
         com = 70;
 
@@ -1071,7 +796,9 @@ public class sjy
 
         for (int i = 0; i < uvs.Length; i++)
         {
-            totalGrad[i] = 6 * (stiffnessProj[i] + AB_vals[i] + quatGrad[i]);
+            Complex jac = (jacobiTerm != null && i < jacobiTerm.Length)
+                        ? jacobiTerm[i] : Complex.Zero;
+            totalGrad[i] = 6 * (stiffnessProj[i] + AB_vals[i] + quatGrad[i] + jac);
             bool replaced = false;
             if (double.IsNaN(totalGrad[i].Real) || double.IsNaN(totalGrad[i].Imaginary))
             {
@@ -1328,34 +1055,7 @@ public class sjy
     
     return omega;
 }
-public List<(Complex x, Complex y)> yzqx(Complex[] f)
-    {
-        int count = uvs.Length;
-        var yzqxs = new List<(Complex x, Complex y)>();
-        Complex[] r45 = new Complex[count];
-        Complex[] r30 = new Complex[count];
-        Complex[] rd2 = new Complex[count];
-        for (int i =0; i< count; i++)
-        {
-           r45[i] = InverseTh4(point2[0][i], 45);
-            r30[i] = InverseTh4(point2[0][i], 30);
-            rd2[i] = InverseTh4(point2[0][i], d2);
 
-        }
-       
-        for (int i = 0; i < count; i++)
-        {
-            yzqxs.Add((r30[i], r45[i]));
-        }
-
-        // 添加配对 (f[i], rd2[i])
-        for (int i = 0; i < count; i++)
-        {
-            yzqxs.Add((f[i], rd2[i]));
-        }
-
-        return yzqxs;
-    }
     public static double[] ReduceToFundamentalDomain(double[] vector, double[,] lattice)
     {
         int rows = lattice.GetLength(0);
@@ -1467,84 +1167,7 @@ public List<(Complex x, Complex y)> yzqx(Complex[] f)
        
 
     }
-    private static Complex[] NumericalGradient(Vector2[] uv, float[] values, int K)
-    {
-        int N = uv.Length;
-        Complex[] grad = new Complex[N];
-        if (N < 3) return grad;
 
-        for (int i = 0; i < N; i++)
-        {
-            // 1. 计算距离并排序
-            var dists = new (int index, float dist)[N];
-            for (int j = 0; j < N; j++)
-            {
-                float dx = uv[j].x - uv[i].x;
-                float dy = uv[j].y - uv[i].y;
-                dists[j] = (j, Mathf.Sqrt(dx * dx + dy * dy));
-            }
-
-            var neighbors = dists
-                .OrderBy(d => d.dist)
-                .Where(d => d.dist > 1e-8)
-                .Take(Math.Min(K, N))
-                .ToArray();
-
-            int M = neighbors.Length;
-            if (M < 3) { grad[i] = Complex.Zero; continue; }
-
-            // 2. 构造矩阵 A 和向量 b
-            var A = Matrix<double>.Build.Dense(M, 3);
-            var b = Vector<double>.Build.Dense(M);
-            for (int k = 0; k < M; k++)
-            {
-                int idx = neighbors[k].index;
-                A[k, 0] = uv[idx].x;
-                A[k, 1] = uv[idx].y;
-                A[k, 2] = 1.0;
-                b[k] = values[idx];
-            }
-
-            // 3. 用 SVD 求解最小二乘
-            var svd = A.Svd();
-
-            // 4. 手动用 SVD 求解 beta = V · S⁺ · U^T · b
-            var U = svd.U;    // M × M
-            var S = svd.S;          // min(M, 3) 个奇异值
-            var V = svd.VT;    // 3 × 3
-
-            int m = A.RowCount;    // = M
-            int n = A.ColumnCount; // = 3
-            int kk = S.Count;      // MathNet 的 Vector<T> 用 Count
-
-            // UTy = U^T · b
-            var UTy = Vector<double>.Build.Dense(kk);
-            for (int r = 0; r < kk; r++)
-            {
-                double sum = 0;
-                for (int c = 0; c < m; c++)
-                    sum += U[c, r] * b[c];
-                UTy[r] = sum;
-            }
-
-            // beta = V · S⁺ · UTy
-            var beta = Vector<double>.Build.Dense(n);
-            for (int r = 0; r < n; r++)
-            {
-                double sum = 0;
-                for (int c = 0; c < kk; c++)
-                {
-                    double sInv = (S[c] > 1e-12) ? 1.0 / S[c] : 0.0;
-                    sum += V[c, r] * (sInv * UTy[c]);   // V = svd.VT, 所以 V_orig[r,c] = VT[c,r]
-                }
-                beta[r] = sum;
-            }
-
-            grad[i] = new Complex(beta[0], beta[1]);
-        }
-
-        return grad;
-    }
     public static (float[] theta1, float theta2, float[] theta3) ExtractAngles(Vector2[] uv, Vector2[] V2)
     {
         int N = uv.Length;

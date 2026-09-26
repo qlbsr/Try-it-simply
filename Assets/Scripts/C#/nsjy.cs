@@ -8,82 +8,7 @@ using Vector4 = UnityEngine.Vector4;
 using MathNet.Numerics.LinearAlgebra;
 public class nsjy : MonoBehaviour
 {
-    public Complex[] r45;
-    public Complex[] r30;
-    public Complex[] r16;
-    public Complex[] r74;
-    public float rp;
-    public float a;
-    public List<Vector3> points;
-    private void Start()
-    {
-        var random = new System.Random();
-        List<float> fjValues = new List<float>();
-
-        for (int trial = 0; trial < 20; trial++)
-        {
-            // 1. 生成随机点集（单位球体内）
-
-            for (int i = 0; i < 200; i++)
-            {
-                Vector3 p = UnityEngine.Random.insideUnitSphere;
-                points.Add(p);
-            }
-
-        }
-        rp = nsjy.ComputeRp(points);
-        float d2 = Mathf.Asin(Mathf.Cos(30 * Mathf.Deg2Rad) / Mathf.PI);
-      
-        float e3 = (float)(Math.Cos(d2) * 2 / (1 + Math.Sin(d2)));
-        float h = rp * Mathf.Cos(d2);
-        float c = h * e3;
-
-
-
-        List<(Complex x, Complex y)> yzqx1 = yzqx(points, out r45,out r30, out r74, rp);
-        
-        
-       
-        var (t1, t2) = ComputeTaus();
-        Debug.Log((t1, t2));
-        Complex t11 = new Complex(0, 1);
-        Complex t22 = new Complex(0, 1);
-        float[][] probs = DeviationCalculator.ComputeProbabilitiesFromTaus(r30, r45, t1, t2,a);
-        float[][] probs1 = DeviationCalculator.ComputeProbabilitiesFromTaus(r30, r45, t11, t22, a);
-
-        var (F1, F2) = ExtractFoci(
-    points, probs[1], probs[3][1], probs[2], probs[3][2]);
-        var (F11, F22) = ExtractFoci(
-   points, probs1[1], probs1[3][1], probs1[2], probs1[3][2]);
-        double tt = Dist(t1, t2)*Math.Sqrt(2);
-       
-        double tt1 = Dist1(t1,t2,t11,t22);
-        
-
-
-       
-
-
-        Complex K2 = Carlsonfk.K(2.0);
-        Complex Kprime2 = Carlsonfk.K(Complex.Sqrt(1 - 4.0));
-        Complex tau1 = Complex.ImaginaryOne * Kprime2 / K2;      // 模参数 tau = i*K'/K
-
-        Complex Ksqrt2 = Carlsonfk.K(Math.Sqrt(2));
-        Complex KprimeSqrt2 = Carlsonfk.K(Complex.Sqrt(1 - 2.0));
-        Complex tau2 = Complex.ImaginaryOne * KprimeSqrt2 / Ksqrt2;   // 模参数 tau = i*K'/K
-
-    ;
-     
-
-
-
-
-
-
-
-
-
-    }
+   
     public static double Dist(Complex a, Complex b)
     {
         double ya = a.Imaginary;
@@ -171,46 +96,7 @@ public class nsjy : MonoBehaviour
 
 
 }
-    public static void glxzf(float jd, float[] s1, float[] s2, float[] s3, float[] s4)
-    {
-
-        float d1 = 0;
-        float d2 = 0;
-        float dd = 0;
-       //16 度区间
-        if (jd > 164 && jd <180 )
-        {
-            if (s1[0] > s2[0]) d1 = s1[0] * 100 - (jd - 164); else d1 = s2[0] * 100 - (jd - 164);
-
-            if (s3[0] > s4[0]) d2 = s3[0] * 100 + (jd - 164); else d2 = s4[0] * 100 + (jd - 164);
-
-            dd = (d1 + d2) / 2;
-          //s1 < s2 t
-           //偏差小 相等
-            Debug.Log(dd);
-        }
-        if(jd < 16 && jd >0)
-        {
-            // d34 - d12 = 16 -角度差 ?n 
-        }
-        if (jd > 74 && jd < 90) { }
-        //30度区间
-        if (jd <30 && jd >16)
-        { 
-            //d12 /d34 = （30 - 角度差）*2
-        }
-        //45度区间
-        if (jd >45 && jd < 74){  //65左右
-         }
-        if(jd >30&& jd < 45)
-            {   
-            //d12 /角度差   d34/角度差
-             }
-        //74度区间
-        if (jd > 90 && jd < 164)
-        { //74左右，
-        }
-    }
+   
     public static (Vector3 F1, Vector3 F2) FitFociByProbability(
     List<Vector3> points,
     float[] trueProb,
@@ -307,8 +193,8 @@ public class nsjy : MonoBehaviour
         Vector3 F2 = FitFocus(points, dist2);
         return (F1, F2);
     }
-    public static Vector3 FitFocus(System.Collections.Generic.List<Vector3> points,
-                               System.Collections.Generic.List<float> distances)
+    public static Vector3 FitFocus(List<Vector3> points,
+                               List<float> distances)
     {
         int n = points.Count;
         Vector3 p0 = points[0];

@@ -2,8 +2,12 @@
 #  Unity 工程根 .gitignore
 #  repo root = 工程根 "My project (2)"
 #
-#  仓库定位：只收【代码】.py / .cs 与【文档】.md
-#  其余 Unity 元素、第三方二进制、数据集、缓存一律不入库
+#  仓库定位：【Assets/Scripts 下的手写内容入库】
+#             （代码 .py/.cs、文档 .md、数据 .json/.npz），外加根目录 README.md
+#  不入库：运行记录 *.txt（探针脚本的控制台输出，可由 .py 重跑得到）、
+#  Unity 为每个文件生成的同名「副本」元数据 *.meta、
+#  其它 Unity 资源、第三方二进制（Assets/Plugins）、
+#  点云数据（Assets/Resources）、_tmp_verify 校验工程、编译器缓存
 # ===============================================================
 
 # ---- Unity 自动生成 / 缓存 ----
@@ -96,3 +100,26 @@ desktop.ini
 *.app
 *.unitypackage
 ExportedObj/
+
+# ===============================================================
+#  例外：Assets/Scripts 下的【手写内容】入库
+#  （代码 .py/.cs、文档 .md、数据 .json/.npz/.npy/.csv）
+#
+#  否定规则必须写在对应忽略规则之后；Assets/Scripts 目录本身未被排除，
+#  所以可以逐类反选。`**` 匹配零层或多层目录，一条规则即覆盖任意深度。
+#
+#  这里【不】反选两类文件：
+#    *.txt  —— 探针脚本的控制台运行记录（*_out.txt 之类），可由 .py 重跑得到；
+#    *.meta —— Unity 为每个文件生成的同名「副本」元数据，打开工程时自行重建。
+# ===============================================================
+!/Assets/Scripts/**/*.json
+!/Assets/Scripts/**/*.npz
+!/Assets/Scripts/**/*.npy
+!/Assets/Scripts/**/*.csv
+
+# ---- 例外之例外：解释器缓存是生成物，不入库 ----
+__pycache__/
+*.pyc
+
+# ---- 校验工程只在本机运行（README「测试」一节），不入库 ----
+/_tmp_verify/
