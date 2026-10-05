@@ -3,95 +3,10 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using UnityEngine;
+using Quaternion = UnityEngine.Quaternion;
 using Vector2 = UnityEngine.Vector2;
 using Vector3 = UnityEngine.Vector3;
-using Vector4 = UnityEngine.Vector4;
-public class sjy122 : MonoBehaviour
-{
-    void Start()
-    {
-        // ================= 1. 读输入 =================
-        //  JsonVectorParser 支持 2/3/4/5/6 维：数组形式一律进 Vector3List，
-        //  对象形式按 {x,y,z[,w[,h[,i]]]} 判维度。
-        VectorList vectorList = JsonVectorParser.jsonpy("pyjson");
-        List<Vector3> points = vectorList.Vector3List;
-
-        float d2Deg = 44.7135272767f;   // 半顶角（度）
-
-        // ================= 2. 旧骨架（对照，保持原样） =================
-        var calc = new rpV3(points);
-        var r = calc.Solve(
-            phi0Deg: 0f,             // 起点，任意，迭代会自动收敛
-            d2Deg: d2Deg,
-            iterateV3: true            // ← 关键：让 φ 迭代
-        );
-        if (r.ok)
-        {
-            Debug.Log($"v3  = {r.v3}");
-            Debug.Log($"C   = {r.C}");
-            Debug.Log($"rp  = {r.rp}");
-            Debug.Log($"phi = {r.phiDeg}°  支撑点 = [{string.Join(",", r.supportIdx)}]");
-        }
-        else
-        {
-            Debug.LogError("求解失败: " + r.note);
-        }
-        float[] gl = ComputeProbabilities(points, d2Deg, r.v3, r.C, r.rp);
-        Vector2[] uvs = sjyzc.MapDoubleConeToLeaf(points, d2Deg, r.rp, r.v3);
-        Complex n1 = 2;
-        Complex n2 = Math.Sqrt(2);
-        var (t1, t2) = ComputeTaus(n1, n2);
-        Complex a1 = sjyzc.nth4(Vector3.zero, d2Deg, r.rp);
-        List<Complex> d2 = new List<Complex>();
-        d2.Add(a1);
-        double[][] a2s = AVD.ComputeProbabilitiesFromTaus(d2, t1, t2, 2);
-
-        // ================= 3. 输入路由（本次新增） =================
-        //  3D  → 点集直接当记忆；  ≥4D → 拆成 3D 分量 + 复数对 + 角度
-        MemoryRecordSet mem = MemoryInput.Process(vectorList, "pyjson", d2Deg, 0f, true);
-        Debug.Log(MemoryInput.Summarize(mem));
-
-        // 3D 分支：一份完整的「记忆」——ABCDE / 残差 / 四元数 / f1f2 / 记忆矩阵 / 格坐标角度
-        if (mem.memory != null && mem.memory.ok)
-        {
-            MemoryRecord m = mem.memory;
-            Debug.Log(MemoryInput.DescribeMemory(m));
-            Debug.Log($"ABCDE = {m.A:F6} {m.B:F6} {m.Cc:F6} {m.Dd:F6} {m.E:F6}  (残差 {m.fitResidualRms:E3}, CondEst {m.fitCondEst:E3})");
-            Debug.Log($"f1 = {m.f1}   f2 = {m.f2}   残差向量 = {m.residual}");
-            Debug.Log($"四元数 = ({m.quat.x:F6},{m.quat.y:F6},{m.quat.z:F6},{m.quat.w:F6})");
-            Debug.Log($"θ∥ = {m.thetaParRad:F6} rad   格坐标角 θ_b[0] = {(m.thetas != null && m.thetas.Length > 0 ? m.thetas[0] : 0):F6}");
-
-            // 落盘：整份记忆 JSON（含 ABCDE / 残差 / 四元数 / SU(2) / 概率 / 格坐标角度）
-            string path = MemoryInput.Save(mem, Application.persistentDataPath, "memory_" + mem.tag);
-            Debug.Log("记忆 JSON → " + path);
-        }
-        else
-        {
-            Debug.LogWarning("记忆未成立：" + (mem.memory != null ? mem.memory.note : mem.note));
-        }
-
-        // ================= 4. 多维分支的对照（把 Vector4(1,2,3,4) 走一遍） =================
-        //  原来这里写的是 u1..u41 = Complex(j,0)（虚部 0），
-        //  按"虚部恒为 i 角度才有意义"改成复数对 z_j = q_{2j} + i·q_{2j+1}：
-        //      (1,2,3,4) → z0 = 1+2i , z1 = 3+4i   （4 维 → 2 个复数）
-        //  再 th4 回推三维：每个复数 → 一个 3D 分量。
-        MemoryRecordSet demo = MemoryInput.ProcessVector(new double[] { 1, 2, 3, 4 }, "u4");
-        Debug.Log($"4D 路由: {demo.route}  分量 {demo.components.Length} 个  复数对 {demo.th4Components.Length} 个");
-        foreach (var c in demo.components)
-            Debug.Log($"  3D 分量 ({c.i0},{c.i1},{c.i2}) p = {c.p}   z = {c.z}   格坐标角 a = {c.lattice.a:F6}");
-        foreach (var t in demo.th4Components)
-            Debug.Log($"  复数对 {t.pairIndex}: uv = {t.uv} → th4 = {t.p}   相位 = {t.phase * Mathf.Rad2Deg:F3}°");
-        if (demo.axisPhase != null && demo.axisPhase.Length > 0)
-            Debug.Log($"  逐轴相位(虚部恒 i) = [{string.Join(", ", Array.ConvertAll(demo.axisPhase, v => (v * Mathf.Rad2Deg).ToString("F3") + "°"))}]");
-        Debug.Log($"  格坐标角 θ∥ = {demo.thetaPar:F6} rad   θ均值 = {demo.thetaMean:F6} rad   长度 = {demo.thetas?.Length ?? 0}");
-
-        // 单点 3D 也可直接当记忆（th4 与 nth4 互逆，这里回读做自检）
-        Vector2 uv2 = new Vector2(1f, 0f);
-        Vector3 y1 = sjyzc.th4(uv2, r.rp, d2Deg);
-        Complex zBack = sjyzc.nth4(y1, d2Deg, r.rp);
-        Debug.Log($"th4({uv2}) = {y1} → nth4 回读 = {zBack}");
-    }
-
+class text11 { 
     public float[] ComputeProbabilities(List<Vector3> points, float d2, Vector3 v3, Vector3 C, float rp)
     {
         float d2Rad = d2 * Mathf.Deg2Rad;
@@ -126,7 +41,24 @@ public class sjy122 : MonoBehaviour
         }
 
     }
+    public Quaternion[] quaternions;//四元数列表
+    public Dictionary<Vector3, float[]> q;
+    public Vector3[] F1F2V3;//轴向量列表
+    public Vector3 C;//圆心坐标
+    public Complex[] onecomplex(double[] s)
+    {
+        Complex[] s1 = new Complex[s.Length];
+        for (int i = 0; i < s.Length; i++)
+        {
+            s1[i] = new Complex(s[i], 1);
+        }
+        return s1;
+    }
+    public Vector3 vss;
+    public float d2;
+    public float rp;
 
+  
     public static (Complex tau1, Complex tau2) ComputeTaus(Complex n1, Complex n2)
     {
         Complex K2 = Carlsonfk.K(n1); // K(2)
@@ -148,63 +80,141 @@ public class sjy122 : MonoBehaviour
         return (tau1, tau2);
     }
 
-    public static (Vector3 F1, Vector3 F2) ExtractFoci(
-   List<Vector3> points,
-   float[] probFocus1, float sigma1,   // 统一 float
-   float[] probFocus2, float sigma2)
+  
+    public struct LatticeResult
     {
-        int n = points.Count;
-        if (n < 4 || probFocus1.Length != n || probFocus2.Length != n)
-            throw new System.ArgumentException("点数和概率数组长度不匹配或点数不足4");
+        public Complex Lambda;      // λ* = m + nτ
+        public int m, n;            // 整数坐标
+        public double d;            // |z - λ*|
+        public Complex z, tau;      // 原始输入
+    }
 
-        List<float> dist1 = new List<float>(n);
-        List<float> dist2 = new List<float>(n);
+    public static LatticeResult NearestLatticePointWithGrad(Complex z, Complex tau)
+    {
+        Complex lambda = FastLattice.NearestLatticePoint(z, tau);
+
+        // 反解 (m, n)：
+        //   lambda = m + n·tau
+        //   => n = Im(lambda) / Im(tau)
+        //   => m = Re(lambda) - n·Re(tau)
+        double n = lambda.Imaginary / tau.Imaginary;
+        double m = lambda.Real - n * tau.Real;
+
+        // 四舍五入到整数（消除浮点误差）
+        int ni = (int)Math.Round(n);
+        int mi = (int)Math.Round(m);
+
+        return new LatticeResult
+        {
+            Lambda = lambda,
+            m = mi,
+            n = ni,
+            d = (z - lambda).Magnitude,
+            z = z,
+            tau = tau
+        };
+    }
+
+    /// <summary>
+    /// 反向：从 ∂L/∂d 回传到 ∂L/∂z 和 ∂L/∂τ。
+    /// </summary>
+    public static void NearestLatticePointBackward(
+        LatticeResult r, double dL_dd,
+        out Complex dL_dz, out Complex dL_dtau)
+    {
+        Complex w = r.z - r.Lambda;
+        double d = r.d;
+        if (d < 1e-15) { dL_dz = Complex.Zero; dL_dtau = Complex.Zero; return; }
+
+        // ∂d/∂z = (z - λ*)/d
+        Complex dz = w / d;
+
+        // ∂d/∂τ = -n·Re(w̄)/d
+        // 注意：∂w/∂τ = -n（对实部和虚部都成立，因为 w = z - m - nτ）
+        // 所以 ∂|w|/∂τ = Re(w̄ · (-n)) / |w| = -n·Re(w̄)/|w|
+        double dReW = w.Real;
+        double dtau_re = -r.n * dReW / d;   // ∂d/∂Re(τ)
+        double dtau_im = 0.0;               // ∂d/∂Im(τ) = 0（因为 w 对 Im(τ) 的偏导只有 -n·i 部分）
+
+        // 更严谨：w = z - m - nτ = z - m - n(Re τ + i Im τ)
+        // ∂w/∂Re(τ) = -n
+        // ∂w/∂Im(τ) = -n·i
+        // ∂|w|/∂Re(τ) = Re(w̄ · (-n)) / |w| = -n·Re(w)/|w|
+        // ∂|w|/∂Im(τ) = Re(w̄ · (-n·i)) / |w| = -n·Re(-i·w̄)/|w| = -n·Im(w)/|w|
+        dtau_im = -r.n * w.Imaginary / d;
+
+        dL_dz = dL_dd * dz;
+        dL_dtau = new Complex(dL_dd * dtau_re, dL_dd * dtau_im);
+    }
+    public static double[][] ComputeProbabilitiesFromTausWithGrad(
+    List<Complex> zs, Complex t30, Complex t45, float a,
+    out LatticeResult[] r1s, out LatticeResult[] r2s)
+    {
+        int n = zs.Count;
+        r1s = new LatticeResult[n];
+        r2s = new LatticeResult[n];
+
+        double[] d1Arr = new double[n];
+        double[] d2Arr = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            r1s[i] = NearestLatticePointWithGrad(zs[i], t30);
+            r2s[i] = NearestLatticePointWithGrad(zs[i], t45);
+            d1Arr[i] = r1s[i].d;
+            d2Arr[i] = r2s[i].d;
+        }
+
+        // ... 原来的概率计算不变 ...
+        // 但返回时带上 r1s, r2s，供反向使用
+        return new double[][] {d1Arr,d2Arr };
+    }
+
+    public static void ComputeProbabilitiesFromTausBackward(
+    List<Complex> zs, Complex t30, Complex t45,
+    LatticeResult[] r1s, LatticeResult[] r2s,
+    double[] dL_dprob1, double[] dL_dprob2, double[] dL_dprobTotal,
+    double sigma1, double sigma2, double a,
+    out Complex[] dL_dz, out Complex dL_dt30, out Complex dL_dt45)
+    {
+        int n = zs.Count;
+        dL_dz = new Complex[n];
+        dL_dt30 = Complex.Zero;
+        dL_dt45 = Complex.Zero;
 
         for (int i = 0; i < n; i++)
         {
-            float p1 = Mathf.Clamp(probFocus1[i], 1e-6f, 1f - 1e-6f);
-            float p2 = Mathf.Clamp(probFocus2[i], 1e-6f, 1f - 1e-6f);
-            dist1.Add(sigma1 * Mathf.Sqrt(-2f * Mathf.Log(p1)));
-            dist2.Add(sigma2 * Mathf.Sqrt(-2f * Mathf.Log(p2)));
+            double d1 = r1s[i].d;
+            double d2 = r2s[i].d;
+
+            // prob1 = exp(-d1²/2σ1²) => ∂prob1/∂d1 = -d1/σ1² · prob1
+            double p1 = Math.Exp(-(d1 * d1) / (2 * sigma1 * sigma1));
+            double dp1_dd1 = -d1 / (sigma1 * sigma1) * p1;
+
+            // prob2 同理
+            double p2 = Math.Exp(-(d2 * d2) / (2 * sigma2 * sigma2));
+            double dp2_dd2 = -d2 / (sigma2 * sigma2) * p2;
+
+            // probTotal = exp(-|δ|/2a)，δ = d1 + d2 - 2a
+            double delta = d1 + d2 - 2 * a;
+            double sign = Math.Sign(delta);
+            double pT = Math.Exp(-Math.Abs(delta) / (2 * a));
+            double dpT_dd1 = -sign / (2 * a) * pT;
+            double dpT_dd2 = -sign / (2 * a) * pT;
+
+            // 汇总到 d
+            double dL_dd1 = dL_dprob1[i] * dp1_dd1 + dL_dprobTotal[i] * dpT_dd1;
+            double dL_dd2 = dL_dprob2[i] * dp2_dd2 + dL_dprobTotal[i] * dpT_dd2;
+
+            // 回传到 z, t30, t45
+            Complex dz1, dtau1, dz2, dtau2;
+            NearestLatticePointBackward(r1s[i], dL_dd1, out dz1, out dtau1);
+            NearestLatticePointBackward(r2s[i], dL_dd2, out dz2, out dtau2);
+
+            dL_dz[i] = dz1 + dz2;
+            dL_dt30 += dtau1;
+            dL_dt45 += dtau2;
         }
-
-        Vector3 F1 = FitFocus(points, dist1);
-        Vector3 F2 = FitFocus(points, dist2);
-        return (F1, F2);
     }
-    public static Vector3 FitFocus(List<Vector3> points, List<float> distances)
-    {
-        int n = points.Count;
-        Vector3 p0 = points[0];
-        float d0 = distances[0];
-
-        // 构建线性系统 A * F = b
-
-        var A = Matrix<double>.Build.Dense(n - 1, 3);
-        var b = MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(n - 1);  // System.Numerics.Vector<> 同名, 需全限定
-        for (int i = 1; i < n; i++)
-        {
-            Vector3 diff = points[i] - p0;
-            A[i - 1, 0] = 2.0 * diff.x;
-            A[i - 1, 1] = 2.0 * diff.y;
-            A[i - 1, 2] = 2.0 * diff.z;
-
-            double right = points[i].sqrMagnitude - p0.sqrMagnitude
-                           - (distances[i] * distances[i] - d0 * d0);
-            b[i - 1] = right;
-        }
-
-        // 最小二乘解
-        var At = A.Transpose();
-        var AtA = At * A;
-        var Atb = At * b;
-        var solution = AtA.Solve(Atb);
-
-        return new Vector3((float)solution[0], (float)solution[1], (float)solution[2]);
-    }
-
-
-
 
 
 }

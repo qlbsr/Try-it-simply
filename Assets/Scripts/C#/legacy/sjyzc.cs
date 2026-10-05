@@ -190,6 +190,7 @@ public class sjyzc : MonoBehaviour
             if (a2 > Mathf.PI / 2f) a2 = Mathf.PI - a2;       // 折到 (0, 90°]
             if (a2 > theta2) theta2 = a2;
         }
+        Debug.Log($"theta2 = {theta2:F6} rad = {theta2 * Mathf.Rad2Deg:F2}°  nSolutions = {ComplexAngleSolver.FindAllSolutions(d2).Count}");
         for (int i = 0; i < points.Count; i++)
         {
             Vector3[] v = th2(theta2, points[i].y);
@@ -386,32 +387,7 @@ public class sjyzc : MonoBehaviour
 
 
 
-    private static (Complex A, Complex B, Complex C, Complex D, Complex E)
-    FitPolynomial5(Complex[] f, Complex[] F)
-    {
-        int N = f.Length;
-        var X = Matrix<Complex>.Build.Dense(N, 5);
-        var Y = MathNet.Numerics.LinearAlgebra.Vector<Complex>.Build.Dense(N);
-
-        for (int i = 0; i < N; i++)
-        {
-            Complex z = f[i];
-            Complex zb = Complex.Conjugate(z);
-
-            X[i, 0] = z;            // A 的基函数
-            X[i, 1] = zb;           // B 的基函数
-            X[i, 2] = z * z;        // C 的基函数
-            X[i, 3] = zb * zb;      // D 的基函数
-            X[i, 4] = z.Magnitude * z.Magnitude;  // E 的基函数 = |z|^2
-
-            Y[i] = F[i];
-        }
-
-        var svd = X.Svd();
-        var beta = svd.Solve(Y);
-
-        return (beta[0], beta[1], beta[2], beta[3], beta[4]);
-    }
+    
 
     //四元数
     //焦点向量
@@ -429,74 +405,7 @@ public class sjyzc : MonoBehaviour
     ///   概率 = exp(−|d1 + d2f − 2a| / (2a))，a = (rp + r)/2。
     /// 注意：同名参数 d2 会遮蔽字段 d2Deg，这里用 rp 由点集现算。
     /// </summary>
-    public float[] ComputeProbabilities(List<Vector3> points, float d2, Vector3 center, Vector3 C)
-    {
-        if (points == null || points.Count == 0) return new float[0];
-        float d2Deg = d2 > 3.15f ? d2 : d2 * Mathf.Rad2Deg;      // 容忍传弧度
-        float d2Rad = d2Deg * Mathf.Deg2Rad;
-
-        // rp：先用点集本身的最大轴向投影兜底（xl1 里没有别的 rp 来源）
-        float rp = 0f;
-        Vector3 axis = (v3.sqrMagnitude > 1e-9f) ? v3.normalized : Vector3.up;
-        foreach (var p in points) rp = Mathf.Max(rp, Vector3.Dot(p - C, axis));
-        if (!(rp > 1e-9f))
-        {
-            rp = 0f;
-            foreach (var p in points) rp = Mathf.Max(rp, (p - C).magnitude);
-            rp = Mathf.Max(rp, 1e-6f);
-        }
-
-        float h = rp * Mathf.Cos(d2Rad);
-        float rr = rp * Mathf.Sin(d2Rad);
-        float a = (rp + rr) * 0.5f;
-        float e3 = (float)(Math.Cos(d2Rad) * 2.0 / (1.0 + Math.Sin(d2Rad)));
-        float c = h * e3;
-        Vector3 f1 = C + h * axis + c * axis;
-        Vector3 f2 = C + h * axis - c * axis;
-
-        var fff = new float[points.Count];
-        for (int i = 0; i < points.Count; i++)
-        {
-            float d1 = Vector3.Distance(points[i], f1);
-            float d2f = Vector3.Distance(points[i], f2);
-            float delta = d1 + d2f - 2f * a;
-            fff[i] = Mathf.Exp(-Mathf.Abs(delta) / (2f * a));
-        }
-        return fff;
-    }
-
-    /// <summary>
-    /// 轴向量版：轴由外部给（例如拟合出的 F1-F2），C 不变。
-    /// 这是 xl1 想要的形式 —— "分析数据方向对所有三维记忆的影响"。
-    /// 焦点放在【轴上】：f1/f2 = C + (h ± c)·axis。
-    /// </summary>
-    public float[] ComputeProbabilities(List<Vector3> points, float d2, Vector3 axis, Vector3 C, float rp)
-    {
-        if (points == null || points.Count == 0) return new float[0];
-        float d2Deg = d2 > 3.15f ? d2 : d2 * Mathf.Rad2Deg;
-        float d2Rad = d2Deg * Mathf.Deg2Rad;
-        Vector3 ax = (axis.sqrMagnitude > 1e-12f) ? axis.normalized : Vector3.up;
-        rp = Mathf.Max(rp, 1e-9f);
-
-        float h = rp * Mathf.Cos(d2Rad);
-        float rr = rp * Mathf.Sin(d2Rad);
-        float a = (rp + rr) * 0.5f;
-        float e3 = (float)(Math.Cos(d2Rad) * 2.0 / (1.0 + Math.Sin(d2Rad)));
-        float c = h * e3;
-        Vector3 f1 = C + (h + c) * ax;
-        Vector3 f2 = C + (h - c) * ax;
-
-        var fff = new float[points.Count];
-        for (int i = 0; i < points.Count; i++)
-        {
-            float d1 = Vector3.Distance(points[i], f1);
-            float d2f = Vector3.Distance(points[i], f2);
-            float delta = d1 + d2f - 2f * a;
-            fff[i] = Mathf.Exp(-Mathf.Abs(delta) / (2f * a));
-        }
-        return fff;
-    }
-
+   
     /// <summary>
     /// 局部 xl1：轴方向对三维记忆的影响，不写记忆。
     ///
@@ -752,34 +661,7 @@ public class sjyzc : MonoBehaviour
         return list;
     }
 
-    public void xl1(Vector3 v3, List<Vector3> points, float[] vt)
-    {
-        if (!q.ContainsKey(v3))
-        {
-            q.Add(v3, vt);
-
-        }
-
-        for (int i = 0; i < points.Count; i++)
-        {
-            float[] fff = ComputeProbabilities(uvss, d2, points[i],C);
-            if (!q.ContainsKey(points[i]))
-            {
-                q.Add(points[i], fff);
-            }
-
-
-        }
-        float[] freqBins = new float[points.Count];
-        for (int i = 0; i < points.Count; i++)
-        {
-            freqBins[i] = i;
-        }
-        var (a22, b22) = FitDispersion(q, freqBins);
-        this.vss = b22;
-        Debug.Log(vss.normalized);
-    }
-
+    
 
 
 
@@ -1202,7 +1084,7 @@ public static class Elliptic
         return 2.0 * n * E(k) + e;
     }
 }
-public class ModularMemory
+public partial class ModularMemory
 {
     // ============================================================
     // 核心存储：每步的**增量** X_delta_i
@@ -1310,7 +1192,7 @@ public class ModularMemory
         return ModMatrix.Apply(M, T30);
     }
 
-    (int a, int b, int c, int d) ExpToDiscrete(double[] X)
+    public (int a, int b, int c, int d) ExpToDiscrete(double[] X)
     {
         var matX = LieToMatrix(X);
         var Mc = Exp(matX);
@@ -1695,15 +1577,16 @@ public static class ExactConvert
     /// 正向：返回 θ∥ + 每个 a_i 相对 θ∥ 的偏移
     /// </summary>
     public static (double thetaPar, double[] thetas, double[] deltaA)
-        ExtractExact(Complex[] r, Complex[] taus)
+        ExtractExact(Complex[] r, Complex[] tuas)
     {
         int N = r.Length;
-        var aList = new double[N];
-        var bList = new double[N];
+
+        double[] aList = new double[N];
+        double[] bList = new double[N];
 
         for (int i = 0; i < N; i++)
         {
-            var (a, b) = GridCoords(r[i], taus[i]);
+            var (a, b) = GridCoords(r[i], tuas[i]);
             aList[i] = a;
             bList[i] = b;
         }
@@ -1769,20 +1652,21 @@ public static class ExactConvert
         return r;
     }
 
-    static double WrapToPi(double x)
+    public static double WrapToPi(double x)
     {
         while (x > Math.PI) x -= 2 * Math.PI;
         while (x < -Math.PI) x += 2 * Math.PI;
         return x;
     }
 
-    static double Mod1(double x)
+    public static double Mod1(double x)
     {
         x -= Math.Floor(x);
         if (x < 0) x += 1;
         return x;
     }
-    static (double a, double b) GridCoords(Complex z, Complex tau)
+
+    public static (double a, double b) GridCoords(Complex z, Complex tau)
     {
         // 用 FastLattice（更快）
         Complex lambda = FastLattice.NearestLatticePoint(z, tau);
@@ -1796,6 +1680,100 @@ public static class ExactConvert
         return (a, b);
     }
 
+}
+public static class FourKernel
+{
+    public enum Geo { Elliptic, Hyperbolic }
+    public enum Ker { Gaussian, Laplacian }
+
+    // ---------- 偏离量 ----------
+    public static double Delta(double d1, double d2, double a, Geo geo)
+        => geo == Geo.Elliptic
+            ? (d1 + d2 - 2.0 * a)
+            : (Math.Abs(d1 - d2) - 2.0 * a);
+
+    // ---------- 四种碱基 ----------
+    /// <summary>EG：椭圆 + 高斯</summary>
+    public static double EG(double d1, double d2, double a)
+    {
+        double d = d1 + d2 - 2.0 * a;
+        return Math.Exp(-(d * d) / (8.0 * a * a));
+    }
+
+    /// <summary>EL：椭圆 + 拉普拉斯</summary>
+    public static double EL(double d1, double d2, double a)
+    {
+        double d = d1 + d2 - 2.0 * a;
+        return Math.Exp(-Math.Abs(d) / (2.0 * a));
+    }
+
+    /// <summary>HG：双曲 + 高斯</summary>
+    public static double HG(double d1, double d2, double a)
+    {
+        double d = Math.Abs(d1 - d2) - 2.0 * a;
+        return Math.Exp(-(d * d) / (8.0 * a * a));
+    }
+
+    /// <summary>HL：双曲 + 拉普拉斯</summary>
+    public static double HL(double d1, double d2, double a)
+    {
+        double d = Math.Abs(d1 - d2) - 2.0 * a;
+        return Math.Exp(-Math.Abs(d) / (2.0 * a));
+    }
+
+    // ---------- 统一出口 ----------
+    public static double Eval(double d1, double d2, double a, Geo geo, Ker ker)
+    {
+        if (a <= 0) a = 1e-12;
+        switch (geo, ker)
+        {
+            case (Geo.Elliptic, Ker.Gaussian): return EG(d1, d2, a);
+            case (Geo.Elliptic, Ker.Laplacian): return EL(d1, d2, a);
+            case (Geo.Hyperbolic, Ker.Gaussian): return HG(d1, d2, a);
+            case (Geo.Hyperbolic, Ker.Laplacian): return HL(d1, d2, a);
+        }
+        return 0.0;
+    }
+
+    // ---------- 单距离版本（给 prob1 / prob2 用） ----------
+    /// <summary>单距离 + 高斯：exp(-d²/(2σ²))</summary>
+    public static double SingleGauss(double d, double sigma)
+    {
+        if (sigma <= 0) sigma = 1e-12;
+        return Math.Exp(-(d * d) / (2.0 * sigma * sigma));
+    }
+
+    /// <summary>单距离 + 拉普拉斯：exp(-|d|/b)</summary>
+    public static double SingleLap(double d, double b)
+    {
+        if (b <= 0) b = 1e-12;
+        return Math.Exp(-Math.Abs(d) / b);
+    }
+
+    // ---------- 按 c/a 自动选几何 ----------
+    /// <summary>c/a < 1 → 椭圆；c/a > 1 → 双曲。</summary>
+    public static Geo GeoFromC(double c, double a)
+        => (c <= a) ? Geo.Elliptic : Geo.Hyperbolic;
+
+    // ---------- 批量 ----------
+    public static void Batch(List<Vector3> pts, Vector3 F1, Vector3 F2,
+                             double a, Geo geo, Ker ker, double[] outp)
+    {
+        for (int i = 0; i < pts.Count; i++)
+        {
+            double d1 = Vector3.Distance(pts[i], F1);
+            double d2 = Vector3.Distance(pts[i], F2);
+            outp[i] = Eval(d1, d2, a, geo, ker);
+        }
+    }
+
+    public static double[] Batch(List<Vector3> pts, Vector3 F1, Vector3 F2,
+                                 double a, Geo geo, Ker ker)
+    {
+        var outp = new double[pts.Count];
+        Batch(pts, F1, F2, a, geo, ker, outp);
+        return outp;
+    }
 }
 public class AVD
 {
@@ -1813,58 +1791,128 @@ public class AVD
             result[i] = Fix(z[i]);
         return result;
     }
-    public static double[][] ComputeProbabilitiesFromTaus(List<Complex> zs, Complex t30, Complex t45, float a)
+    public static double[][] ComputeProbabilitiesFromTaus(List<Complex> zs, Complex t30, Complex t45, double a)
     {
-        // 生成两个一维椭圆曲线格
-
-
         int n = zs.Count;
         double[] d1Arr = new double[n];
         double[] d2Arr = new double[n];
+
         for (int i = 0; i < n; i++)
         {
             Complex d1z = FastLattice.NearestLatticePoint(zs[i], t30);
             Complex d2z = FastLattice.NearestLatticePoint(zs[i], t45);
 
-            double d1 = (zs[i] - d1z).Magnitude;
-            double d2 = (zs[i] - d2z).Magnitude;
-            d1Arr[i] = d1;
-            d2Arr[i] = d2;
+            d1Arr[i] = (zs[i] - d1z).Magnitude;   // Complex.Magnitude 本来就是 double
+            d2Arr[i] = (zs[i] - d2z).Magnitude;
         }
+
         double[] sigm = new double[3];
-        // 2. 分别估计 sigma1 和 sigma2（使用 RMS）
+
+        // 2. 分别估计 sigma1 和 sigma2（RMS）
         double sigma1 = ComputeRMS(d1Arr);
         double sigma2 = ComputeRMS(d2Arr);
         sigm[1] = sigma1;
         sigm[2] = sigma2;
-        // 3. 计算两个独立概率场
-        double[] prob1 = new double[n]; // 第一个焦点对应的概率
-        double[] prob2 = new double[n]; // 第二个焦点对应的概率
+
+        // 3. 两个独立概率场
+        double[] prob1 = new double[n];
+        double[] prob2 = new double[n];
 
         for (int i = 0; i < n; i++)
         {
-            prob1[i] = Mathf.Exp((float)(-(d1Arr[i] * d1Arr[i]) / (2f * sigma1 * sigma1)));
-            prob2[i] = Mathf.Exp((float)(-(d2Arr[i] * d2Arr[i]) / (2f * sigma2 * sigma2)));
+            prob1[i] = Math.Exp(-(d1Arr[i] * d1Arr[i]) / (2.0 * sigma1 * sigma1));
+            prob2[i] = Math.Exp(-(d2Arr[i] * d2Arr[i]) / (2.0 * sigma2 * sigma2));
         }
 
-        // 可选：整体概率（使用组合距离的 sigma），但通常分开使用即可
-
+        // 组合距离的 sigma
         double[] distTotal = new double[n];
         for (int i = 0; i < n; i++)
-            distTotal[i] = (d1Arr[i] + d2Arr[i] - (2 * a));
+            distTotal[i] = d1Arr[i] + d2Arr[i] - 2.0 * a;
+
         double[] probTotal = new double[n];
         for (int i = 0; i < n; i++)
-            probTotal[i] = Mathf.Exp((float)(-Math.Abs(distTotal[i]) / (2 * a)));
+            probTotal[i] = Math.Exp(-Math.Abs(distTotal[i]) / (2.0 * a));
 
-        // 返回三个概率数组
+        // 返回四个数组（注意：原来是三个 prob + 一个 sigm，一共 4 个）
         return new double[][] { probTotal, prob1, prob2, sigm };
     }
-    private static double ComputeRMS(double[] values)
+
+    public static double ComputeRMS(double[] values)
     {
-        double sumSq = 0f;
+        double sumSq = 0.0;
         foreach (double v in values) sumSq += v * v;
-        return Mathf.Sqrt((float)(sumSq / values.Length));
+        return Math.Sqrt(sumSq / values.Length);
     }
+
+
+
+
+
+
+
+
+
+
+
+
+
+    public static float[] NormalizedProbabilities(
+    List<Vector3> pts, Vector3 F1, Vector3 F2,
+    float a, float T = 1f)
+    {
+        int n = pts.Count;
+        var delta = new float[n];
+        double sumSq = 0;
+        for (int i = 0; i < n; i++)
+        {
+            float d1 = Vector3.Distance(pts[i], F1);
+            float d2 = Vector3.Distance(pts[i], F2);
+            delta[i] = d1 + d2 - 2f * a;
+            sumSq += delta[i] * delta[i];
+        }
+        double rms = Math.Sqrt(sumSq / n);
+        double sigma = Math.Max(T * rms, 1e-9);   // ★ T 独立
+
+        var logit = new double[n];
+        double maxLogit = double.NegativeInfinity;
+        for (int i = 0; i < n; i++)
+        {
+            logit[i] = -(delta[i] * delta[i]) / (2 * sigma * sigma);
+            if (logit[i] > maxLogit) maxLogit = logit[i];
+        }
+
+        double Z = 0;
+        var p = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            p[i] = Math.Exp(logit[i] - maxLogit);
+            Z += p[i];
+        }
+        var outp = new float[n];
+        for (int i = 0; i < n; i++) outp[i] = (float)(p[i] / Z);
+        return outp;   // Σ = 1
+    }
+    public static Complex[] EncodeToComplex(float[] p, double[] logit)
+    {
+        var z = new Complex[p.Length];
+        for (int i = 0; i < p.Length; i++)
+        {
+            double pi = Math.Max(p[i], 1e-12);
+            double phi = Math.PI / 2 - Math.Atan(pi);        // 相位：归一化概率
+            double mag = Math.Sqrt(Math.Exp(logit[i]));       // 模长：未归一化似然
+            z[i] = Complex.FromPolarCoordinates(mag, phi);
+        }
+        return z;
+    }
+
+   
+
+
+
+
+
+
+    
     // ============================================================
     // 主函数：Kabsch → 新的 τ
     // ============================================================
@@ -2036,7 +2084,7 @@ public class AVD
 public static class FastLattice
 {
     // 缓存归约基
-    private static Dictionary<(Complex, int), (Complex b1, Complex b2)> cache
+    public static Dictionary<(Complex, int), (Complex b1, Complex b2)> cache
         = new Dictionary<(Complex, int), (Complex, Complex)>();
 
     public static Complex NearestLatticePoint(Complex z, Complex tau)
@@ -2753,3 +2801,327 @@ public static class ComplexToAngle
         return sum;
     }
 }
+public struct ModState
+{
+    public Complex Z;        // 记忆复数
+    public Complex Tau;      // 当前模参数
+    public double[] X;       // 累积李代数系数（3 维）
+    public int TokenId;      // 原始 token 索引
+}
+public static class SL2ZEnum
+{
+    /// <summary>枚举 |a|,|b|,|c|,|d| ≤ bound 的 SL(2,Z) 元素。</summary>
+    public static List<(int a, int b, int c, int d)> Enumerate(int bound = 2)
+    {
+        var list = new List<(int, int, int, int)>();
+        for (int a = -bound; a <= bound; a++)
+            for (int b = -bound; b <= bound; b++)
+                for (int c = -bound; c <= bound; c++)
+                    for (int d = -bound; d <= bound; d++)
+                    {
+                        if (a * d - b * c == 1)
+                            list.Add((a, b, c, d));
+                    }
+        return list;
+    }
+
+    /// <summary>Hecke 算子 T_n 的所有代表元：{[[a,b],[0,d]] : a·d=n, 0≤b<d}。</summary>
+    public static List<(int a, int b, int c, int d)> Hecke(int n)
+    {
+        var list = new List<(int, int, int, int)>();
+        if (n <= 0) return list;
+        for (int a = 1; a <= n; a++)
+        {
+            if (n % a != 0) continue;
+            int d = n / a;
+            for (int b = 0; b < d; b++)
+                list.Add((a, b, 0, d));
+        }
+        return list;
+    }
+}
+public static class Transition
+{
+    /// <summary>
+    /// log P(z → M·z | τ) = -d(z, L_{M·τ})² / (2σ²)
+    /// d 是 z 到格 L_{M·τ} 的最近距离。
+    /// </summary>
+    public static double LogProb(Complex z, Complex tau,
+                                 (int a, int b, int c, int d) M,
+                                 double sigma)
+    {
+        if (sigma <= 0) sigma = 1e-6;
+        Complex tauNew = ModMatrix.Apply(M, tau);
+        if (tauNew.Imaginary < 1e-9) tauNew = new Complex(tauNew.Real, 1e-9);
+
+        Complex lambda = FastLattice.NearestLatticePoint(z, tauNew);
+        double d = (z - lambda).Magnitude;
+        return -(d * d) / (2 * sigma * sigma);
+    }
+
+    /// <summary>
+    /// 模不变权重：用 |j(τ)| 或者 |q| 做修正，让远离 cusp 的转移不被过度惩罚。
+    /// 默认不用（w = 1）。
+    /// </summary>
+    public static double ModWeight(Complex tau, Complex tauNew)
+    {
+        // 例如：|η(τ)| 的比值，或者 |q| = exp(-π·Im τ)
+        double qOld = Math.Exp(-Math.PI * tau.Imaginary);
+        double qNew = Math.Exp(-Math.PI * tauNew.Imaginary);
+        return Math.Max(qNew / Math.Max(qOld, 1e-30), 1e-12);
+    }
+}
+public static class MarkovMatrix
+{
+    /// <summary>
+    /// 构造 N×N 转移矩阵。
+    ///   P[i,j] = Σ_{M: M·τ_i ≈ τ_j} exp(-d(z_j, L_{M·τ_i})² / 2σ²)
+    /// 简化版：对每个 i，遍历所有 M，把概率按 M·τ_i 落到最近的 τ_j 上。
+    /// </summary>
+    public static double[,] Build(
+        ModState[] states,
+        List<(int a, int b, int c, int d)> Ms,
+        double sigma,
+        double tauTol = 1e-6)
+    {
+        int N = states.Length;
+        var P = new double[N, N];
+
+        for (int i = 0; i < N; i++)
+        {
+            Complex tauI = states[i].Tau;
+            for (int m = 0; m < Ms.Count; m++)
+            {
+                Complex tauNew = ModMatrix.Apply(Ms[m], tauI);
+                if (tauNew.Imaginary < 1e-9)
+                    tauNew = new Complex(tauNew.Real, 1e-9);
+
+                // 找最近的 j（τ 相同或极近）
+                for (int j = 0; j < N; j++)
+                {
+                    double dTau = (states[j].Tau - tauNew).Magnitude;
+                    if (dTau > tauTol) continue;
+
+                    // 用 z_j 在新格上的距离
+                    Complex lambda = FastLattice.NearestLatticePoint(states[j].Z, tauNew);
+                    double d = (states[j].Z - lambda).Magnitude;
+                    double lp = -(d * d) / (2 * sigma * sigma);
+
+                    // 模权重（可选）
+                    lp += Math.Log(Transition.ModWeight(tauI, tauNew) + 1e-30);
+
+                    P[i, j] += Math.Exp(lp);
+                }
+            }
+        }
+        return P;
+    }
+
+    /// <summary>行归一化；全零行变成均匀分布。</summary>
+    public static void NormalizeRows(double[,] P)
+    {
+        int N = P.GetLength(0);
+        for (int i = 0; i < N; i++)
+        {
+            double sum = 0;
+            for (int j = 0; j < N; j++) sum += P[i, j];
+            if (sum < 1e-30)
+            {
+                double u = 1.0 / N;
+                for (int j = 0; j < N; j++) P[i, j] = u;
+            }
+            else
+            {
+                for (int j = 0; j < N; j++) P[i, j] /= sum;
+            }
+        }
+    }
+
+    /// <summary>加自环，保证链不早停。</summary>
+    public static void AddSelfLoop(double[,] P, double eps = 1e-3)
+    {
+        int N = P.GetLength(0);
+        for (int i = 0; i < N; i++)
+        {
+            P[i, i] += eps;
+            double sum = 0;
+            for (int j = 0; j < N; j++) sum += P[i, j];
+            for (int j = 0; j < N; j++) P[i, j] /= sum;
+        }
+    }
+}
+public static class MarkovStats
+{
+    /// <summary>幂法求平稳分布 π（P 行随机）。</summary>
+    public static double[] Stationary(double[,] P, int iters = 500, double tol = 1e-12)
+    {
+        int N = P.GetLength(0);
+        var pi = new double[N];
+        for (int i = 0; i < N; i++) pi[i] = 1.0 / N;
+
+        var next = new double[N];
+        for (int it = 0; it < iters; it++)
+        {
+            for (int j = 0; j < N; j++) next[j] = 0;
+            for (int i = 0; i < N; i++)
+                for (int j = 0; j < N; j++)
+                    next[j] += pi[i] * P[i, j];
+
+            double diff = 0;
+            for (int j = 0; j < N; j++) diff += Math.Abs(next[j] - pi[j]);
+            Array.Copy(next, pi, N);
+            if (diff < tol) break;
+        }
+        double s = 0;
+        for (int i = 0; i < N; i++) s += pi[i];
+        if (s > 1e-30)
+            for (int i = 0; i < N; i++) pi[i] /= s;
+        return pi;
+    }
+
+    /// <summary>沿路径的累积 log 概率（用于训练）。</summary>
+    public static double LogLikelihood(double[,] P, int[] path)
+    {
+        double lp = 0;
+        for (int k = 0; k + 1 < path.Length; k++)
+        {
+            double p = P[path[k], path[k + 1]];
+            lp += Math.Log(Math.Max(p, 1e-30));
+        }
+        return lp;
+    }
+
+    /// <summary>一步 forward：给定当前分布，走一步。</summary>
+    public static double[] Forward(double[] dist, double[,] P)
+    {
+        int N = P.GetLength(0);
+        var next = new double[N];
+        for (int i = 0; i < N; i++)
+            for (int j = 0; j < N; j++)
+                next[j] += dist[i] * P[i, j];
+        return next;
+    }
+}
+public partial class ModularMemory
+{
+    /// <summary>
+    /// 由 X_storage 生成状态：每个增量对应一个 (z, τ)。
+    /// z 由外部传入（记忆复数），τ 由 XToTau 给。
+    /// </summary>
+    public ModState[] BuildStates(Complex[] zs, Complex tRef)
+    {
+        int N = Math.Min(X_storage.Count, zs.Length);
+        var states = new ModState[N];
+        var X = new double[3];
+        for (int i = 0; i < N; i++)
+        {
+            for (int k = 0; k < 3; k++) X[k] += X_storage[i][k];
+            var M = ExpToDiscrete(X);
+            Complex tau = ModMatrix.Apply(M, tRef);
+            if (tau.Imaginary < 1e-9) tau = new Complex(tau.Real, 1e-9);
+
+            states[i] = new ModState
+            {
+                Z = zs[i],
+                Tau = tau,
+                X = (double[])X.Clone(),
+                TokenId = i
+            };
+        }
+        return states;
+    }
+
+    /// <summary>加入 Hecke 算子 T_n 作为一族转移。</summary>
+    public void AddHeckeOperator(int n)
+    {
+        foreach (var M in SL2ZEnum.Hecke(n))
+            AddModMatrix(M);
+    }
+}
+public static class ModularAttention
+{
+    /// <summary>
+    /// 由记忆复数 + 模参数构造 attention 权重矩阵。
+    /// 返回 (P, pi)：P 行随机转移矩阵，pi 平稳分布。
+    /// </summary>
+    public static (double[,] P, double[] pi) Build(
+        Complex[] zs,
+        Complex t30, Complex t45,
+        double sigma = 1.0,
+        int bound = 2,
+        double selfLoop = 1e-3)
+    {
+        int N = zs.Length;
+        if (N == 0) return (new double[0, 0], new double[0]);
+
+        // 1. 状态：每个 z 配 t30 / t45 交替
+        var states = new ModState[N];
+        for (int i = 0; i < N; i++)
+        {
+            Complex tau = (i % 2 == 0) ? t30 : t45;
+            states[i] = new ModState
+            {
+                Z = zs[i],
+                Tau = tau,
+                X = new double[3],
+                TokenId = i
+            };
+        }
+
+        // 2. 允许的 SL(2,Z) 元素
+        var Ms = SL2ZEnum.Enumerate(bound);
+
+        // 3. 转移矩阵
+        var P = MarkovMatrix.Build(states, Ms, sigma);
+        MarkovMatrix.AddSelfLoop(P, selfLoop);
+        MarkovMatrix.NormalizeRows(P);
+
+        // 4. 平稳分布
+        var pi = MarkovStats.Stationary(P);
+
+        return (P, pi);
+    }
+
+    /// <summary>
+    /// 用 attention 做一次前向：
+    ///   output_i = Σ_j P[i,j] · exp(i·θ_j) · z_j
+    /// 其中 θ_j 来自格坐标角度。
+    /// </summary>
+    public static Complex[] Forward(
+        Complex[] zs, double[,] P,
+        Complex t30, Complex t45,
+        double thetaPar)
+    {
+        int N = zs.Length;
+        var output = new Complex[N];
+
+        // 每个 token 的 b 相位
+        var thetaB = new double[N];
+        for (int j = 0; j < N; j++)
+        {
+            Complex tau = (j % 2 == 0) ? t30 : t45;
+            var (a, b) = ExactConvert.GridCoords(zs[j], tau);
+            thetaB[j] = 2 * Math.PI * b;
+        }
+
+        for (int i = 0; i < N; i++)
+        {
+            Complex acc = Complex.Zero;
+            for (int j = 0; j < N; j++)
+            {
+                Complex rot = Complex.FromPolarCoordinates(
+                    1.0, thetaB[j] + thetaPar);
+                acc += P[i, j] * rot * zs[j];
+            }
+            output[i] = acc;
+        }
+        return output;
+    }
+
+    /// <summary>
+    /// 训练用：沿路径的 log 似然。
+    /// </summary>
+    public static double LogLikelihood(double[,] P, int[] path)
+        => MarkovStats.LogLikelihood(P, path);
+}
+

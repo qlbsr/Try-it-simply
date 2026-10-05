@@ -62,9 +62,35 @@
 //
 // =====================================================================
 
-using System;
-using System.Collections.Generic;
 
+using Lmgd;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using Random = System.Random;
+public static class LmgdBridge
+{
+    public static V3 ToV3(Vector3 v) => new V3(v.x, v.y, v.z);
+    public static Vector3 ToUnity(V3 v) => new Vector3((float)v.X, (float)v.Y, (float)v.Z);
+
+    // 你的 Vss 产出的 inter1/inter2 直接传进来
+    public static GuidedResult RunWithTarget(Vector3 a0, Vector3 target,
+                                             double scale,double en1,
+                                             Vector3 q1, Vector3 q2)
+    {
+        return Lmgdmain.GuidedAscent(ToV3(a0), ToV3(target), scale,en1,
+                                 ToV3(q1), ToV3(q2));
+    }
+
+    public static GuidedResult RunVote(Vector3 a0, double scale,
+                                       Vector3 q1, Vector3 q2,
+                                       double en1, double en2)
+    {
+        return Lmgdmain.GuidedAscent(ToV3(a0), scale,
+                                 ToV3(q1), ToV3(q2), en1, en2);
+    }
+}
 namespace Lmgd
 {
     // =================================================================
@@ -197,7 +223,7 @@ namespace Lmgd
     {
         public V3 Q1, Q2;
         public double Scale;
-        public double En1;          // 第一段预算能量（与锚点无关，只在报告里用）
+        public double en1;
         public double ZMin = 1e-3;
         // ── 可行性的第二条判据：两种形式，二选一（UseTForm 决定用哪个）──
         //
@@ -258,11 +284,11 @@ namespace Lmgd
         ///   Feasible() 是硬布尔，不可导，只用于判定/筛选。
         ///   阈值被训练到 ≤ 0 时 SecondRatio 返回 +∞（= 判据关闭），不会 inf/nan 反传。
         /// </summary>
-        public CondField(V3 q1, V3 q2, double scale, double en1 = 0.0,
+        public CondField(V3 q1, V3 q2, double scale,double en1,
                          double? kmin = null, double? tmin = null, bool? useTForm = null,
                          double? zmin = null, double? bw = null)
         {
-            Q1 = q1; Q2 = q2; Scale = scale; En1 = en1;
+            Q1 = q1; Q2 = q2; Scale = scale; this.en1 = en1;
             if (zmin.HasValue) ZMin = zmin.Value;
             if (kmin.HasValue) KMin = kmin.Value;
             if (tmin.HasValue) TMin = tmin.Value;
@@ -605,8 +631,148 @@ namespace Lmgd
         public List<double> LambdaSeq;
         public string Note;
     }
+    public static class LevelSet
+    {
+        /// <summary>
+        /// 提取一条等值线：随机撒种子 → 沿 u × ∇U 追踪（该方向 ∇U·d = 0）。
+        /// E 不在值域时返回空列表。
+        /// </summary>
+        public static List<V3> Extract(CondField cf, double E,
+                                       int nSeed = 500, int steps = 500,
+                                       double h = 0.02, int rngSeed = 12345)
+        {
+            var rng = new Random(rngSeed);
 
-    public static class Lmgd
+            // 1. 找种子：UcondRaw 最接近 E 的可行点
+            V3 seedA = V3.Zero;
+            double bestDiff = double.MaxValue;
+            for (int i = 0; i < nSeed; i++)
+            {
+                V3 a = RandUnit(rng) * cf.Scale;
+                Arc arc; if (!cf.Feasible(a, out arc)) continue;
+                double u1 = cf.UcondRaw(a);
+                if (!ArcMath.IsFinite(u1)) continue;
+                double diff = Math.Abs(u1 - E);
+                if (diff < bestDiff) { bestDiff = diff; seedA = a; }
+            }
+            if (bestDiff > 0.1 * Math.Abs(E) + 1e-3)
+                return new List<V3>();
+
+            // 2. 沿等值线追踪（闭合曲线）
+            var path = new List<V3> { seedA };
+            V3 u = seedA.Unit();
+            for (int i = 0; i < steps; i++)
+            {
+                double g1, g2; V3 t1, t2;
+                Sphere.Grad(cf.UcondRaw, u * cf.Scale, cf.Scale,
+                            out g1, out g2, out t1, out t2);
+                V3 g = t1 * g1 + t2 * g2;
+                if (g.Norm < 1e-10) break;
+
+                // 等值线方向 = u × ∇U（切平面内，垂直于梯度）
+                V3 ghat = V3.Cross(u, g).Unit();
+
+                u = Sphere.Geodesic(u * cf.Scale, ghat, h, cf.Scale).Unit();
+                path.Add(u * cf.Scale);
+
+                // 闭合检测
+                if (i > 5 && (u * cf.Scale - seedA).Norm < 0.5 * h) break;
+            }
+            return path;
+        }
+
+        /// <summary>在一条路径上找离 a 最近的点（欧氏距离）。</summary>
+        public static V3 NearestOnPath(V3 a, List<V3> path)
+        {
+            if (path == null || path.Count == 0) return a;
+            V3 best = path[0];
+            double bestD = (a - path[0]).SqrNorm;
+            for (int i = 1; i < path.Count; i++)
+            {
+                double d = (a - path[i]).SqrNorm;
+                if (d < bestD) { bestD = d; best = path[i]; }
+            }
+            return best;
+        }
+
+        static V3 RandUnit(Random r)
+        {
+            double x, y, z, m;
+            do
+            {
+                x = r.NextDouble() * 2 - 1;
+                y = r.NextDouble() * 2 - 1;
+                z = r.NextDouble() * 2 - 1;
+                m = Math.Sqrt(x * x + y * y + z * z);
+            } while (m < 1e-3);
+            return new V3(x / m, y / m, z / m);
+        }
+    }
+
+    // =================================================================
+    //  5. 投票（v3 新增）
+    //
+    //  三合一：球面 Fermat 点 —— 到三个给定点测地距离之和最小的点。
+    //  用于把 C1/C2/C3 上的三个最近点合并成一个 target。
+    // =================================================================
+    public static class Vote
+    {
+        /// <summary>
+        /// 球面 Fermat 点（三合一）。初值 = normalize(p1+p2+p3)，切平面梯度下降精修。
+        /// </summary>
+        public static V3 SphereFermat(V3 p1, V3 p2, V3 p3, double scale, int iters = 80)
+        {
+            V3 u1 = p1.Unit(), u2 = p2.Unit(), u3 = p3.Unit();
+            V3 q = (u1 + u2 + u3).Unit();
+            if (q.SqrNorm < 1e-20) return p1;   // 三点近似对径，退化
+
+            Func<V3, double> F = x =>
+            {
+                V3 xu = x.Unit();
+                return (xu - u1).Norm + (xu - u2).Norm + (xu - u3).Norm;
+            };
+
+            double cur = F(q * scale);
+            double h = 0.1;
+            for (int it = 0; it < iters; it++)
+            {
+                double g1, g2; V3 t1, t2;
+                Sphere.Grad(F, q * scale, scale, out g1, out g2, out t1, out t2);
+                V3 g = t1 * g1 + t2 * g2;
+                if (g.Norm < 1e-12) break;
+                V3 ghat = -g.Unit();
+
+                bool ok = false;
+                double st = h;
+                for (int k = 0; k < 30; k++)
+                {
+                    V3 cand = Sphere.Geodesic(q * scale, ghat, st, scale).Unit();
+                    double e = F(cand * scale);
+                    if (ArcMath.IsFinite(e) && e < cur)
+                    { q = cand; cur = e; h = st; ok = true; break; }
+                    st *= 0.5;
+                }
+                if (!ok) break;
+            }
+            return q * scale;
+        }
+
+        /// <summary>
+        /// 对一个起点 a，在三条等值线上各取最近点 p1,p2,p3，三合一得到 target。
+        /// lines 不足 3 条或任一条为空时返回 a。
+        /// </summary>
+        public static V3 VoteTarget(V3 a, List<List<V3>> lines, double scale)
+        {
+            if (lines == null || lines.Count < 3) return a;
+            if (lines[0].Count == 0 || lines[1].Count == 0 || lines[2].Count == 0) return a;
+
+            V3 p1 = LevelSet.NearestOnPath(a, lines[0]);
+            V3 p2 = LevelSet.NearestOnPath(a, lines[1]);
+            V3 p3 = LevelSet.NearestOnPath(a, lines[2]);
+            return SphereFermat(p1, p2, p3, scale);
+        }
+    }
+    public static class Lmgdmain
     {
         // ---- 安全阈值（不是性能旋钮）----
         public const double HCap = 1.2;        // 步长上界：实测尖峰在 s≈1.31/1.83
@@ -948,14 +1114,28 @@ namespace Lmgd
         // =================================================================
         //  主入口：GuidedAscent —— λ 从阈值开始 ×2 递增（结论 D + G）
         // =================================================================
-        public static GuidedResult GuidedAscent(V3 a0, V3 target, double scale,
-                                                V3 j1, V3 j2, double en1,
+        public static GuidedResult GuidedAscent(V3 a0, V3 target, double scale,double en1,
+                                                V3 j1, V3 j2, 
                                                 double gTol = 1e-6, int maxOuter = MaxOuter)
         {
-            var cf = new CondField(j1, j2, scale, en1);
+            var cf = new CondField(j1, j2, scale,en1);
             return GuidedAscent(cf, a0, target, gTol, maxOuter);
         }
-
+        
+        public static GuidedResult GuidedAscent(V3 a0, double scale,
+                                        V3 j1, V3 j2, double en1, double en2,
+                                        double gTol = 1e-6, int maxOuter = MaxOuter)
+        {
+            var cf = new CondField(j1, j2, scale,en1);
+            // 投票得到 target
+            var lines = new List<List<V3>> {
+        LevelSet.Extract(cf, en1),
+        LevelSet.Extract(cf, en2),
+        LevelSet.Extract(cf, en1 + en2)
+    };
+            V3 target = Vote.VoteTarget(a0, lines, scale);
+            return GuidedAscent(cf, a0, target, gTol, maxOuter);
+        }
         // =================================================================
         //  单段上升（带预算）：返回路径 + 累计消耗
         // =================================================================
@@ -1296,7 +1476,7 @@ namespace Lmgd
             var q2 = new V3(0.124533, 0.297323, 0.375043);
             const double scale = 1.31;
             const double en1 = 20.72552270;
-            var cf = new CondField(q1, q2, scale, en1);
+            var cf = new CondField(q1, q2, scale,en1);
 
             var a0 = new V3(0.452831, 1.223553, 0.118157).Unit() * scale;
             var target = new V3(-0.669970, -1.106430, -0.207493).Unit() * scale;
@@ -1472,8 +1652,8 @@ namespace Lmgd
     {
         public static void Main()
         {
-            Lmgd.SelfTest(Console.WriteLine);
-            Lmgd.SelfTestDescent(Console.WriteLine);
+            Lmgdmain.SelfTest(Console.WriteLine);
+            Lmgdmain.SelfTestDescent(Console.WriteLine);
         }
     }
 }

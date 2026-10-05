@@ -316,27 +316,7 @@ public class nsjy : MonoBehaviour
 
 
 
-    public static (Complex tau1, Complex tau2) ComputeTaus()
-    {
-        Complex K2 = Carlsonfk.K(2.0); // K(2)
-       
-        Complex Kprime2 = Carlsonfk.K(Complex.Sqrt(1 - 2.0 * 2.0)); // K(i√3)
-        
-        Complex tau1 = Complex.ImaginaryOne * Kprime2 / K2;      // 模参数 tau = i*K'/K
-
-
-        Complex Ksqrt2 = Carlsonfk.K(Math.Sqrt(2)); // K(√2)
-       
-        Complex KprimeSqrt2 = Carlsonfk.K(Complex.Sqrt(1 - 2.0)); // K(i)
-      
-        Complex tau2 = Complex.ImaginaryOne * KprimeSqrt2 / Ksqrt2;   // 模参数 tau = i*K'/K
-
-        if (tau1.Imaginary < 0) tau1 = -tau1;
-        if (tau2.Imaginary < 0) tau2 = -tau2;
-      
-        return (tau1, tau2);
-    }
-
+  
     /// <summary>
     /// 软最小距离: softmin(z) = -γ·ln(Σ_λ exp(-|z-λ|/γ))，数值稳定形式
     ///   = minDist - γ·ln(Σ exp(-(dist-minDist)/γ))。

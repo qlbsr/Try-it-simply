@@ -1,3 +1,5 @@
+using HeckeAlgebra;
+using MathNet.Numerics.LinearAlgebra;
 using System.Collections;
 using System.Collections.Generic;
 using System.Numerics;
@@ -20,32 +22,50 @@ public class text : MonoBehaviour
         points.Add(vector3);
         Complex uvs = sjyzc.nth4(vector3,d2,rp);
         double[] s = new double[4];
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     }
-    public Complex[] onecomplex(double[] s)
+    public static Complex[] ApplyHecke(Complex[] complexes, HeckeOperator a,int b)
     {
-        Complex[] s1 = new Complex[s.Length];
-        for (int i = 0; i < s.Length; i++)
-        {
-            s1[i] = new Complex(s[i], 1);
-        }
-        return s1;
+        return complexes;
     }
+    public static bool IsHeckeClosed(Complex[] fCoeffs, int weight, int n, double tol = 1e-8)
+    {
+        // 1. 构造 T_n
+        var T = new HeckeOperator(n);
+
+        // 2. 作用在 f 上
+        var Tf = ApplyHecke(fCoeffs, T, weight);
+
+        // 3. 检查 Tf = λ·f
+        Complex lambda = Complex.Zero;
+        for (int m = 1; m < fCoeffs.Length; m++)
+        {
+            if (fCoeffs[m].Magnitude > tol)
+            {
+                lambda = Tf[m] / fCoeffs[m];
+                break;
+            }
+        }
+        if (lambda.Magnitude < tol) return false;
+
+        // 4. 验证所有系数
+        for (int m = 1; m < fCoeffs.Length; m++)
+            if ((Tf[m] - lambda * fCoeffs[m]).Magnitude > tol)
+                return false;
+
+        return true;
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 }
