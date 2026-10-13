@@ -1,10 +1,8 @@
 using HeckeAlgebra;
-using MathNet.Numerics.LinearAlgebra;
-using System.Collections;
 using System.Collections.Generic;
 using System.Numerics;
 using UnityEngine;
-using Vector2 = UnityEngine.Vector2;
+using Quaternion = UnityEngine.Quaternion;
 using Vector3 = UnityEngine.Vector3;
 using Vector4 = UnityEngine.Vector4;
 
@@ -55,7 +53,23 @@ public class text : MonoBehaviour
         return true;
     }
 
+    public static double[] QuaternionToLie(Quaternion q)
+    {
+        float w = Mathf.Clamp(q.w, -1f, 1f);
+        float theta = 2f * Mathf.Acos(w);
 
+        Vector3 axis = new Vector3(q.x, q.y, q.z);
+        float axisLen = axis.magnitude;
+        if (axisLen < 1e-9f) return new double[3];
+        axis /= axisLen;
+
+        return new double[]
+        {
+        theta * axis.x,
+        theta * axis.y,
+        theta * axis.z
+        };
+    }
 
 
 

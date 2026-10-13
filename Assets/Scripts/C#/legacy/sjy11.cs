@@ -61,7 +61,7 @@ public class test : MonoBehaviour
             Debug.LogError("求解失败: " + r.note);
         }
         Vector2[] uvs = sjyzc.MapDoubleConeToLeaf(points, d2, r.rp, r.v3);
-        float[] fff = ComputeProbabilities(points, d2, r.v3, r.C,r.rp);
+        float[] fff = ComputeProbabilities(points, d2, r.v3, r.C,r.rp,a);
 
 
      
@@ -71,7 +71,7 @@ public class test : MonoBehaviour
         {
             zs[i] = new Complex(uvs[i].x, uvs[i].y);
         }
-        float[][] floats = ComputeProbabilitiesFromTaus(zs, t30, t45, a);
+        float[][] floats = ComputeProbabilitiesFromTaus(zs, t30, t45);
         var (F1, F2) = ExtractFoci(points, floats[1], floats[3][1], floats[2], floats[3][2]);
         Vector3 F1F2 = (F1 - F2).normalized;
         F1F2V3.Add(F1F2);
@@ -92,7 +92,7 @@ public class test : MonoBehaviour
         {
             zs[i] = new Complex(uvs1[i].x, uvs1[i].y);
         }
-        float[][] floats1 = ComputeProbabilitiesFromTaus(zs, t30, t45, a);
+        float[][] floats1 = ComputeProbabilitiesFromTaus(zs, t30, t45);
         var (F11, F22) = ExtractFoci(points, floats1[1], floats1[3][1], floats1[2], floats1[3][2]);
         Vector3 F11F22 = (F11 - F22).normalized;
        
@@ -111,7 +111,7 @@ public class test : MonoBehaviour
         {
             zs[i] = new Complex(uvs22[i].x, uvs22[i].y);
         }
-        float[][] floats2 = ComputeProbabilitiesFromTaus(zs, t30, t45, a);
+        float[][] floats2 = ComputeProbabilitiesFromTaus(zs, t30, t45);
         var (F111, F222) = ExtractFoci(points, floats2[1], floats2[3][1], floats2[2], floats2[3][2]);
         Vector3 F111F222 = (F111 - F222).normalized;
      
@@ -135,7 +135,7 @@ public class test : MonoBehaviour
             {
                 zs[i1] = new Complex(uvs222[i1].x, uvs222[i1].y);
             }
-            float[][] floats3 = ComputeProbabilitiesFromTaus(zs, t30, t45, a);
+            float[][] floats3 = ComputeProbabilitiesFromTaus(zs, t30, t45);
             var (F31, F32) = ExtractFoci(points, floats3[1], floats3[3][1], floats3[2], floats3[3][2]);
             Vector3 F3F23 = (F31 - F32).normalized;
             v3s[i+2] = r3.v3;
@@ -157,20 +157,82 @@ public class test : MonoBehaviour
         quaternions = new Quaternion[uvs.Length];
         Quaternion dQ_k = AVD.KabschAlign(modelDirs_k, targetDirs_k);
         quaternions[0] = dQ_k;
+        ModularMemory memory = new ModularMemory();
+        memory.T30 = t30;/* 参考 τ */;
+        memory.T45 = t45;/* 参考 τ */;
+        List<double[]> doubles = new List<double[]>();
+        List<Complex> complexes = new List<Complex>();
+       
+
+        List<Complex> complexes1 = new List<Complex>();
+        for (int i = 0;i< zs.Length;i++)
+        {
+            complexes1.Add(zs[i]);
+        }
+        var mxl = new mxl();
+        mxl.Fit(complexes1, x1: 1.279, x2: 1.0);
+
+        for (int i = 0; i < 5; i++)
+        {
+            Debug.Log($"点 {i}: x1s={mxl.x1s[i]:F4}, x2s={mxl.x2s[i]:F4}, " +
+                      $"N1={mxl.N1s[i]}, b1Par={mxl.b1Par:F4}");
+        }
+
+        // 用私有 x1s, x2s 解相位
+        var result = SolveTauA.Solve(mxl, mode: 1);
+
+
+        for (int i = 0; i < result.f.Length; i++)
+        {
+            Debug.Log($"f[{i}] = {result.f[i]:F6}, " +
+                      $"|λ| = {result.lambdaMod[i]:F6}, " +
+                      $"y_a = {result.yA[i]:F6}");
+        }
+
+
         for (int i = 1; i < uvs.Length; i++)
         {
             modelDirs_k.Add(v3s[2 + i]);
             targetDirs_k.Add(F1F2s[2 + i]);
             Quaternion Q = AVD.KabschAlign(modelDirs_k, targetDirs_k);
             quaternions[i] = Q;
-
-
+            double[] X_delta = QuaternionToLie(Q);
+            doubles.Add(X_delta);
+            memory.AddDelta(X_delta);
+            double[] X_total = memory.GetCurrentCumulative();
+            Complex tau = memory.XToTau(X_total);
+            complexes.Add(tau);
         }
+        Debug.Log($"[{string.Join(", ", F1F2s.Select(v => v.ToString("F6")))}]");
+        Debug.Log($"[{string.Join(", ", quaternions.Select(v => v.ToString("F6")))}]");
+        Debug.Log($"[{string.Join(", ", complexes.Select(v => v.ToString("F6")))}]");
+
+
+
+
+
+
         VectorList vectorList1 = JsonVectorParser.jsonpy("points");
 
         Debug.Log(vectorList1.Vector3List.Count);
         xl1(vectorList1.Vector3List, d2, F1F2V3, r.C, r.rp);
         Vss(r.v3, vss,r);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -215,7 +277,7 @@ public class test : MonoBehaviour
 
         LocalLensVolumeExtractor.ComputeAllFeatures(points1, points2,
       out float[] I_arr, out float[] V_arr);
-        Debug.Log($"[{string.Join(", ", V_arr.Select(v => v.ToString("F6")))}]");
+       
         Complex[] gradstv = NumericalGradient(uvs, V_arr, 12);
         Complex[] quatv = new Complex[uvs.Length];
         for (int i = 0; i < uvs.Length; i++)
@@ -255,9 +317,9 @@ public class test : MonoBehaviour
         // 拟合 ABCD
         var (A, B, C, D, E) = FitPolynomial5(fNorm, totalGrad);
         Debug.Log((A, B, C, D, E));
-      
 
-
+        Debug.Log((r.v3,r1.v3,r2.v3));
+     
 
 
 
@@ -699,7 +761,7 @@ public class test : MonoBehaviour
         return vertex;
     }
 
-    public static float[][] ComputeProbabilitiesFromTaus(Complex[] zs, Complex t30, Complex t45, float a)
+    public static float[][] ComputeProbabilitiesFromTaus(Complex[] zs, Complex t30, Complex t45)
     {
         // 生成两个一维椭圆曲线格
 
@@ -735,15 +797,9 @@ public class test : MonoBehaviour
 
         // 可选：整体概率（使用组合距离的 sigma），但通常分开使用即可
 
-        float[] distTotal = new float[n];
-        for (int i = 0; i < n; i++)
-            distTotal[i] = (d1Arr[i] + d2Arr[i] - (2 * a));
-        float[] probTotal = new float[n];
-        for (int i = 0; i < n; i++)
-            probTotal[i] = Mathf.Exp((float)(-Math.Abs(distTotal[i]) / (2 * a)));
-
+      
         // 返回三个概率数组
-        return new float[][] { probTotal, prob1, prob2, sigm };
+        return new float[][] { prob1, prob2, sigm };
     }
 
     public static float ComputeRMS(float[] values)
@@ -958,7 +1014,7 @@ public class test : MonoBehaviour
     /// 这是 xl1 想要的形式 —— "分析数据方向对所有三维记忆的影响"。
     /// 焦点放在【轴上】：f1/f2 = C + (h ± c)·axis。
     /// </summary>
-    public float[] ComputeProbabilities(List<Vector3> points, float d2, Vector3 axis, Vector3 C, float rp)
+    public static float[] ComputeProbabilities(List<Vector3> points, float d2, Vector3 axis, Vector3 C, float rp,float a)
     {
         if (points == null || points.Count == 0) return new float[0];
         float d2Deg = d2 > 3.15f ? d2 : d2 * Mathf.Rad2Deg;
@@ -991,7 +1047,7 @@ public class test : MonoBehaviour
 
         for (int i = 0; i < points.Count; i++)
         {
-            float[] fff = ComputeProbabilities(points, d2, F1F2V3[i], C, rp);
+            float[] fff = ComputeProbabilities(points, d2, F1F2V3[i], C, rp,a);
             if (!q.ContainsKey(F1F2V3[i]))
             {
                 q.Add(F1F2V3[i], fff);

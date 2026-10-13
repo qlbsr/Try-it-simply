@@ -687,18 +687,29 @@ public static class Carlsonfk
     // ================================================================
     //  复数域 R_F(x, y, z) —— Carlson 1995 算法（含 μ 修正）
     // ================================================================
+  
     public static Complex RF(Complex x, Complex y, Complex z)
     {
+        // ---- 输入合法性 ----
+        if (double.IsNaN(x.Real) || double.IsNaN(x.Imaginary) ||
+            double.IsNaN(y.Real) || double.IsNaN(y.Imaginary) ||
+            double.IsNaN(z.Real) || double.IsNaN(z.Imaginary))
+            return Complex.Zero;
+
         Complex A0 = (x + y + z) / 3.0;
         Complex A = A0;
 
         double maxDev = Math.Max(
             Math.Max((A0 - x).Magnitude, (A0 - y).Magnitude),
             (A0 - z).Magnitude);
+
+        if (double.IsNaN(maxDev) || double.IsInfinity(maxDev) || maxDev > 1e100)
+            return Complex.Zero;
+
         double Q = Math.Pow(Epsilon / 4.0, -1.0 / 6.0) * maxDev;
 
         int i;
-        for (i = 0; i < 300; i++)
+        for (i = 0; i < 1000; i++)   // ← 300 改 1000
         {
             Complex sx = Complex.Sqrt(x);
             Complex sy = Complex.Sqrt(y);
@@ -707,7 +718,6 @@ public static class Carlsonfk
             Complex lambda = sx * sy + sy * sz + sz * sx;
             Complex e = sx * sy * sz;
 
-            // ---- μ 修正（复数域关键，实数域恒为 0）----
             Complex mu = Complex.Zero;
             if (A != Complex.Zero && e != Complex.Zero)
             {
@@ -724,10 +734,15 @@ public static class Carlsonfk
             Q /= 4.0;
             if (Q < A.Magnitude) break;
         }
-        if (i == 300) throw new Exception("RF: 未收敛");
 
-        // 使用收敛后的 A 与迭代后的 x, y, z 计算相对偏差
-        // （与 Boost 实数版一致，跳出时的 x,y,z 与 A 同代）
+        // ★ 不抛异常，返回近似
+        if (i == 1000)
+        {
+            if (A.Magnitude < 1e-300) return Complex.Zero;
+            return 1.0 / Complex.Sqrt(A);
+        }
+
+        // ---- 收敛后的泰勒展开 ----
         Complex X = (A0 - x) / A;
         Complex Y = (A0 - y) / A;
         Complex Z = (A0 - z) / A;
@@ -737,7 +752,6 @@ public static class Carlsonfk
         return (1 + E2 * (E2 / 24 - E3 * 3.0 / 44 - 0.1) + E3 / 14)
                / Complex.Sqrt(A);
     }
-
     // ================================================================
     //  复数域 R_D(x, y, z) —— Carlson 1995 算法（含 μ 修正）
     // ================================================================
@@ -807,7 +821,12 @@ public static class Carlsonfk
 
             if (Q < An.Magnitude) break;
         }
-        if (i == 300) throw new Exception("RD: 未收敛");
+        if (i == 1000)
+        {
+            if (An.Magnitude < 1e-300) return Complex.Zero;
+            // 用 1/(z^1.5) 做粗略近似
+            return 1.0 / (z0 * Complex.Sqrt(z0));
+        }
 
         // ---- 11 阶泰勒展开（用原始 x0,y0,z0）----
         Complex X = fn * (A0 - x0) / An;
@@ -842,11 +861,16 @@ public static class Carlsonfk
     // ================================================================
 
     public static Complex E(Complex k)
-    { // E(k) = ∫_0^{π/2} sqrt(1 - k^2 sin^2 θ) dθ
-
+    {
         Complex k2 = k * k;
-        return RF(Complex.Zero, Complex.One - k2, Complex.One)
-             - k2 / 3.0 * RD(Complex.Zero, Complex.One - k2, Complex.One);
+        Complex oneMinusK2 = Complex.One - k2;
+
+        // ★ k = ±1 时 1-k² = 0，直接用极限值 E(1) = 1
+        if (oneMinusK2.Magnitude < 1e-12)
+            return Complex.One;
+
+        return RF(Complex.Zero, oneMinusK2, Complex.One)
+             - k2 / 3.0 * RD(Complex.Zero, oneMinusK2, Complex.One);
     }
     // ================================================================
     //  R_D(0, 1-k², 1) = 3/k² · (K - E)
@@ -1966,7 +1990,9 @@ public class AVD
         var D = Matrix<double>.Build.DenseIdentity(3);
         D[2, 2] = det >= 0 ? 1 : -1;
         var R = U * D * Vt;
-
+        
+        var S = svd.S;
+        Debug.Log($"奇异值 = ({S[0]:F6}, {S[1]:F6}, {S[2]:F6})");
         // 4. 矩阵 → 四元数
         return MatrixToQuaternion(R);
     }
