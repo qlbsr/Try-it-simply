@@ -1,10 +1,8 @@
-using MathNet.Numerics.LinearAlgebra;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
 using UnityEngine;
 using Quaternion = UnityEngine.Quaternion;
-using Vector2 = UnityEngine.Vector2;
 using Vector3 = UnityEngine.Vector3;
 class text11 { 
     public float[] ComputeProbabilities(List<Vector3> points, float d2, Vector3 v3, Vector3 C, float rp)
@@ -19,7 +17,7 @@ class text11 {
 
         float e3 = (float)(Math.Cos(d2 * Mathf.Deg2Rad) * 2 / (1 + Math.Sin(d2 * Mathf.Deg2Rad)));
         float c = h * e3;
-        Vector3 f1 = C + c * v3;
+        Vector3 f1 = C + c * v3;//圆锥顶点
         Vector3 f2 = C - c * v3;
         float[] fff = new float[points.Count];
         BatchProbability(points, f1, f2, a, fff);

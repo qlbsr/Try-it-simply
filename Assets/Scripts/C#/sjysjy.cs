@@ -23,7 +23,7 @@ public class sjygx
 
         double u = Math.Min(1.0, Math.Max(0.0, c2 / c3));
 
-        double Efull = Elliptic.E(k);               // 完全第二类 (Carlsonfk 组装, 不用商业库)
+        double Efull = Carlsonfk.E(k);               // 完全第二类 (Carlsonfk 组装, 不用商业库)
         double target = u * 4.0 * Efull;
 
         return SolveTFromE(target, k);
@@ -32,7 +32,7 @@ public class sjygx
     public static double SolveTFromE(double target, double k)
     {
         double TwoPi = 2.0 * Math.PI;
-        double Efull = Elliptic.E(k);
+        double Efull = Carlsonfk.E(k);
         double periodE = 4.0 * Efull;
 
         target = target % periodE;
@@ -42,7 +42,7 @@ public class sjygx
         for (int iter = 0; iter < 80; iter++)
         {
             double mid = 0.5 * (lo + hi);
-            double Emid = Elliptic.EInc(mid, k);        // 不完全第二类 (带准周期归约)
+            double Emid = Carlsonfk.EInc(mid, k);        // 不完全第二类 (带准周期归约)
             if (Emid < target) lo = mid;
             else hi = mid;
         }
@@ -121,7 +121,7 @@ public class sjygx
 
         // 7. 周长 = 4a·E(e)
         double e_mod = Math.Sqrt(Mathf.Max(0.0f, 1.0f - (b_ell * b_ell) / (a_ell * a_ell)));
-        double C_ell = 4.0 * a_ell * Elliptic.E(e_mod);
+        double C_ell = 4.0 * a_ell * Carlsonfk.E(e_mod);
 
         return (float)C_ell;
     }

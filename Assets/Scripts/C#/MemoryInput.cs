@@ -789,7 +789,7 @@ public static class MemoryInput
         // (1) rp / v3 / C
         var calc = new rpV3(points);
         var r = calc.Solve(phi0Deg: phi0Deg, d2Deg: d2Deg, iterateV3: iterateV3);
-        m.v3 = r.v3; m.C = r.C; m.rp = r.rp; m.rpSoft = r.rpSoft;
+        m.v3 = r.v3; m.C = r.C; m.rp = r.rp; 
         m.phiDeg = r.phiDeg; m.d2Deg = r.d2Deg;
 
         if (!r.ok) { m.note = "rpV3 求解失败: " + r.note; return; }
@@ -878,7 +878,7 @@ public static class MemoryInput
         //     MapDoubleConeToLeaf → ComputeC3 → Carlsonfk.E 也会抛，同样只让这一段失效
         try
         {
-            var uvs = sjyzc.MapDoubleConeToLeaf(points, m.d2Deg, m.rp, m.v3);
+            var uvs = sjyzc.MapDoubleConeToLeaf(points,m.C, m.d2Deg, m.rp, m.v3);
             Complex[] ab2 = AxisChannels(points, m.v3, m.rho, m.rp);
             Complex[] quatGrad = Su2Gradient(uvs, m.quat);
             var st = Sjypw.Build(m.v3, uvs, m.v3, m.C, center, center, m.f1, m.f2,

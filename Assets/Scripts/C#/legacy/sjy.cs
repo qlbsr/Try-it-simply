@@ -257,7 +257,7 @@ public class sjy
         //    原写法是拉马努金 II 近似，在极端扁率下实测相对误差达 2.4e-3（与 scipy.ellipe 比对）。
         //    这里改用本仓库自带的 Carlson 实现 Elliptic.E(k)，把"环切面 = 椭圆积分"这一条做成精确的。
         double e_mod = Math.Sqrt(Math.Max(0.0, 1.0 - (double)b_ell * b_ell / ((double)a_ell * a_ell)));
-        float C_ell = (float)(4.0 * (double)a_ell * Elliptic.E(e_mod));
+        float C_ell = (float)(4.0 * (double)a_ell * Carlsonfk.E(e_mod));
         // 8. 点相对该椭圆的角度参数 t、归一化弧长 u(t)、切向方向 arg tau
         //    注意：点本身一般【不在】这个椭圆上（v_ 是三角形顶点，椭圆内切于三边中点），
         //    t 只是它在同一参数化 (a cos t, b sin t) 下的角度坐标，不是"点在椭圆上的位置"。
@@ -268,8 +268,8 @@ public class sjy
         double aD = Math.Max((double)a_ell, 1e-12);
         double bD = (double)b_ell;
         float tPar = (float)Math.Atan2(x2 / Math.Max(bD, 1e-12), x1 / aD);
-        double c3D = 4.0 * aD * Elliptic.E(e_mod);
-        double sT = aD * (Elliptic.E(e_mod) - Elliptic.EInc(Math.PI / 2.0 - tPar, e_mod));
+        double c3D = 4.0 * aD * Carlsonfk.E(e_mod);
+        double sT = aD * (Carlsonfk.E(e_mod) - Carlsonfk.EInc(Math.PI / 2.0 - tPar, e_mod));
         sT = ((sT % c3D) + c3D) % c3D;                 // 折回 [0, c3)
         float uArc = (float)(sT / c3D);
         float argTau = (float)Math.Atan2(bD * Math.Cos(tPar), -aD * Math.Sin(tPar));
